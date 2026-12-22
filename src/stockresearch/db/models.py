@@ -435,3 +435,96 @@ class BacktestResult(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+# ---------------------------------------------------------------- Sensex options watcher (plan v6)
+
+class IndexCandle(Base):
+    """One minute of the Sensex, as the watcher saw it."""
+
+    __tablename__ = "index_candles"
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    open: Mapped[float] = mapped_column(Float)
+    high: Mapped[float] = mapped_column(Float)
+    low: Mapped[float] = mapped_column(Float)
+    close: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(8))  # live | history
+
+
+class WatchDay(Base):
+    """What the watcher is doing today, for the website. One row per day."""
+
+    __tablename__ = "watch_days"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen: Mapped[datetime] = mapped_column(DateTime)
+    state: Mapped[str] = mapped_column(String(12))  # watching | waiting | no-data | done
+    detail: Mapped[str] = mapped_column(Text, default="")
+    spot: Mapped[float | None] = mapped_column(Float)
+    market: Mapped[str] = mapped_column(String(8), default="early")  # a key of MARKETS
+    summary_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class OptionCall(Base):
+    """A call, saved the moment it is made. What was called is never edited; only the paper fill is added."""
+
+    __tablename__ = "option_calls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    called_at: Mapped[datetime] = mapped_column(DateTime)
+    strategy: Mapped[str] = mapped_column(String(16))
+    rules_version: Mapped[str] = mapped_column(String(16))
+    side: Mapped[str] = mapped_column(String(4))  # CALL | PUT
+    symbol: Mapped[str] = mapped_column(String(40))
+    strike: Mapped[float] = mapped_column(Float)
+    expiry: Mapped[date] = mapped_column(Date)
+    lot_size: Mapped[int] = mapped_column(Integer)
+    lots: Mapped[int] = mapped_column(Integer)
+    spot: Mapped[float] = mapped_column(Float)
+    price: Mapped[float] = mapped_column(Float)  # buying price when called
+    skip_above: Mapped[float] = mapped_column(Float)
+    candle_minutes: Mapped[int] = mapped_column(Integer)
+    why: Mapped[list[Any]] = mapped_column(JSON)  # three sentences
+    marks: Mapped[list[Any]] = mapped_column(JSON)  # the candle time each sentence refers to
+    note: Mapped[str] = mapped_column(Text, default="")
+    market: Mapped[str] = mapped_column(String(8))  # kind of market when called, a key of MARKETS
+    alerted: Mapped[bool] = mapped_column(Boolean)  # sent to the phone, or only traded on paper in the background
+    ai_agrees: Mapped[bool | None] = mapped_column(Boolean)  # empty = no opinion in time
+    ai_market: Mapped[str | None] = mapped_column(String(8))
+    ai_reason: Mapped[str] = mapped_column(Text, default="")
+    ai_model: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(8))  # called | bought | skipped
+    entry_price: Mapped[float | None] = mapped_column(Float)
+    entry_at: Mapped[datetime | None] = mapped_column(DateTime)
+    results: Mapped[list[OptionResult]] = relationship(order_by="OptionResult.id", lazy="selectin")
+
+    @property
+    def qty(self) -> int:
+        return self.lots * self.lot_size
+
+
+class OptionResult(Base):
+    """How a call ended under one target-and-stop plan. The first plan is the one shown; the others are for comparison."""
+
+    __tablename__ = "option_results"
+    __table_args__ = (UniqueConstraint("call_id", "plan"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    call_id: Mapped[int] = mapped_column(ForeignKey("option_calls.id", ondelete="CASCADE"), index=True)
+    plan: Mapped[str] = mapped_column(String(24))
+    is_main: Mapped[bool] = mapped_column(Boolean)
+    target: Mapped[float] = mapped_column(Float)
+    stop: Mapped[float] = mapped_column(Float)
+    exit_price: Mapped[float | None] = mapped_column(Float)
+    exit_at: Mapped[datetime | None] = mapped_column(DateTime)
+    reason: Mapped[str | None] = mapped_column(String(8))  # target | stop | time | lost (prices missed, not scored)
+    net: Mapped[float | None] = mapped_column(Float)  # rupees after charges
+
+
+class OptionTick(Base):
+    """The option's price while a call is being followed."""
+
+    __tablename__ = "option_ticks"
+    call_id: Mapped[int] = mapped_column(ForeignKey("option_calls.id", ondelete="CASCADE"), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    bid: Mapped[float] = mapped_column(Float)
+    ask: Mapped[float] = mapped_column(Float)

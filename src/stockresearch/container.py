@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session, sessionmaker
 
 from stockresearch.config import Settings, get_settings
-from stockresearch.ports import ExchangeSource, MarketDataSource, NewsSource, Notifier, Researcher
+from stockresearch.ports import Advisor, ExchangeSource, MarketDataSource, NewsSource, Notifier, OptionsData, Researcher
 
 
 @dataclass
@@ -19,13 +19,17 @@ class Container:
     news: NewsSource
     researcher: Researcher | None
     notifiers: list[Notifier] = field(default_factory=list)
+    options: OptionsData | None = None  # None until a price feed is set (Upstox or Groww)
+    advisor: Advisor | None = None
 
 
 def build() -> Container:
-    from stockresearch.adapters.gemini import GeminiResearcher
+    from stockresearch.adapters.gemini import GeminiAdvisor, GeminiResearcher
+    from stockresearch.adapters.groww import GrowwData
     from stockresearch.adapters.news import AllowlistedNews
     from stockresearch.adapters.notifiers import SmtpNotifier, TelegramNotifier
     from stockresearch.adapters.nse import NseExchange
+    from stockresearch.adapters.upstox import UpstoxData
     from stockresearch.adapters.yahoo import YahooMarketData
     from stockresearch.db.session import get_sessionmaker
 
@@ -36,6 +40,11 @@ def build() -> Container:
     if s.telegram_enabled:
         notifiers.append(TelegramNotifier(s.telegram_bot_token.get_secret_value(), s.telegram_chat_id))
     researcher = GeminiResearcher(s.gemini_api_key.get_secret_value(), s.gemini_model) if s.ai_enabled else None
+    advisor = GeminiAdvisor(s.gemini_api_key.get_secret_value(), s.options_ai_model or s.gemini_model) if s.ai_enabled else None
+    options: OptionsData | None = GrowwData(s.groww_api_key.get_secret_value(), s.groww_api_secret.get_secret_value(),
+                        s.groww_totp_secret.get_secret_value(), s.data_dir) if s.groww_enabled else None
+    if s.upstox_token.get_secret_value():
+        options = UpstoxData(s.upstox_token.get_secret_value(), s.data_dir)
     return Container(
         settings=s,
         sessions=get_sessionmaker(),
@@ -44,4 +53,6 @@ def build() -> Container:
         news=AllowlistedNews(),
         researcher=researcher,
         notifiers=notifiers,
+        options=options,
+        advisor=advisor,
     )

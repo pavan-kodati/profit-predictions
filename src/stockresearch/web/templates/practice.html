@@ -7,7 +7,7 @@
     <h1>My practice portfolio</h1>
     <p>Pretend trades you choose yourself, with real prices, real costs and tax. No real money is involved, and nothing here changes the app's own track record.</p>
   </div>
-  <a class="btn btn-primary btn-sm" href="/">{{ icon("plus", "ic-sm") }}Find a share to practise on</a>
+  <a class="btn btn-primary btn-sm" href="/picks">{{ icon("plus", "ic-sm") }}Find a share to practise on</a>
 </div>
 
 {% if msg %}<div class="notice good" role="status">{{ icon("check", "ic-sm") }}<span>{{ msg }}</span></div>{% endif %}
@@ -17,7 +17,7 @@
 <div class="card empty">
   {{ icon("wallet") }}
   <h3>You haven't practised on any share yet</h3>
-  <p>Open <a href="/">today's picks</a> or any stock report and press "Practise buying this". The share is bought with pretend money at the next market opening price, and its result shows up here.</p>
+  <p>Open <a href="/picks">today's picks</a> or any stock report and press "Practise buying this". The share is bought with pretend money at the next market opening price, and its result shows up here.</p>
 </div>
 {% else %}
   {% set mine = true %}

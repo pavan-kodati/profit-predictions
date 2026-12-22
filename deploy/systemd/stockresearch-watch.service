@@ -1,0 +1,13 @@
+# The Sensex watcher. Started on weekday mornings by stockresearch-watch.timer; ends by itself when the market closes.
+[Unit]
+Description=Stock research: Sensex options watcher
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/stockresearch
+ExecStart=/usr/bin/docker compose exec -T app stockresearch watch
+# Comes back after a crash or a new version. A second watcher refuses to start, so this is safe.
+Restart=on-failure
+RestartSec=50

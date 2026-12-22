@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon %}
+{% block title %}Today · Sensex Watcher{% endblock %}
+{% block content %}
+<div id="watch" data-live="{{ 1 if t.live else 0 }}">
+<div class="page-head">
+  <div><h1>{{ 'Today' if t.is_today else t.day.strftime('%A %d %B') }}</h1>
+    <p>Five strategies watch the Sensex and trade on paper, side by side. The one that suits the market is sent to your phone.</p></div>
+  <span class="pill"><span class="dot {{ 'on' if t.live and t.watch.state != 'no-data' }}"></span>{{ t.status }}</span>
+</div>
+
+{% if not connected %}
+<div class="card empty">{{ icon("activity") }}<h3>Not connected to a price feed yet</h3>
+  <p>Add your free Upstox token to the <code>.env</code> file, then run <code>stockresearch options-check</code>.</p></div>
+{% endif %}
+
+<div class="metrics">
+  <div class="metric"><span class="metric-label">Calls sent to you</span><span class="metric-value {{ tone(t.alerts.net) }}">{{ t.alerts.net|signed_rupees if t.alerts.calls else '₹0' }}</span><span class="metric-sub">{{ t.alerts.right }} of {{ t.alerts.calls }} right, {{ t.alerts_sent }} sent</span></div>
+  <div class="metric"><span class="metric-label">All paper trades</span><span class="metric-value {{ tone(t.score.net) }}">{{ t.score.net|signed_rupees if t.score.calls else '₹0' }}</span><span class="metric-sub">{{ t.score.right }} of {{ t.score.calls }} right, after charges</span></div>
+  <div class="metric"><span class="metric-label">Market right now</span><span class="metric-value metric-words">{{ t.market or 'n/a' }}</span><span class="metric-sub">{{ 'From the last 30 minutes' if t.market else 'Shown while the market is open' }}</span></div>
+  <div class="metric"><span class="metric-label">Sensex</span><span class="metric-value">{{ '{:,.0f}'.format(t.watch.spot) if t.watch and t.watch.spot else 'n/a' }}</span><span class="metric-sub">{{ 'Latest price' if t.live else 'Last price seen' if t.watch and t.watch.spot else 'No prices yet' }}</span></div>
+</div>
+{% if t.live and t.watch.detail %}<p class="muted">{{ t.watch.detail }}</p>{% endif %}
+
+{% if connected %}
+<h2>The five strategies {{ 'today' if t.is_today else 'this day' }}</h2>
+<div class="strats">{% for x in t.strategies %}
+  <div class="strat {{ 'suits' if x.suits }}">
+    <div class="strat-top"><h3>{{ x.name }}</h3></div>
+    <p class="muted small">{{ x.hint }}</p>
+    <div class="strat-num {{ tone(x.score.net) }}">{{ x.score.net|signed_rupees if x.score.calls else '₹0' }}</div>
+    <p class="small">{{ x.score.right }} of {{ x.score.calls }} right. {{ x.made }} of {{ cfg.options_trades_per_strategy }} trades used.</p>
+    {% if x.open %}<a class="pill" href="/options?call={{ x.open.call.id }}">Open: {{ x.open.call.strike|int }} {{ x.open.call.side }}</a>{% elif x.suits %}<span class="pill">Suits the market now</span>{% endif %}
+  </div>{% endfor %}
+</div>
+{% endif %}
+
+{% if t.chosen %}
+{% set v = t.chosen %}{% set c = v.call %}
+<h2>{{ v.strategy }}, {{ c.called_at|clock }}</h2>
+<div class="live">
+  <div class="card">
+    <div class="card-head tight"><span class="pill">{{ 'Sent to your phone' if c.alerted else 'Paper only' }}</span>{{ badge(v) }}</div>
+    <p class="what">Buy {{ v.title }}</p>
+    <p class="muted small">{{ 'A call gains when the Sensex rises.' if c.side == 'CALL' else 'A put gains when the Sensex falls.' }} Skip it if above {{ '%.2f'|format(c.skip_above) }}.</p>
+    <div class="three">
+      <div><span>Buy near</span><b>{{ '%.2f'|format(c.price) }}</b></div>
+      <div><span>Sell at</span><b>{{ '%.2f'|format(v.main.target) }}</b></div>
+      <div><span>Stop at</span><b>{{ '%.2f'|format(v.main.stop) }}</b></div>
+    </div>
+    <p class="small">
+      {% if v.state == 'waiting' %}The paper price is taken one minute after the call, and is never better than the called price.
+      {% elif v.state == 'skipped' %}The price moved too far within a minute, so it was not bought on paper.
+      {% elif v.state == 'open' %}Bought at {{ '%.2f'|format(c.entry_price) }}.{% if v.now_price %} Now {{ '%.2f'|format(v.now_price) }}.{% endif %}
+      {% elif v.state == 'lost' %}Prices were missing while it was open, so it is not scored.
+      {% else %}Bought at {{ '%.2f'|format(c.entry_price) }}, sold at {{ '%.2f'|format(v.main.exit_price) }} after {{ v.minutes }} minute{{ 's' if v.minutes != 1 }}: <b>{{ v.main.net|signed_rupees }}</b> after charges.{% endif %}
+    </p>
+    <p class="muted small">{{ c.lots }} lot{{ 's' if c.lots != 1 }} ({{ c.qty }} units), {{ (c.price * c.qty)|rupees }} of paper money. Expires {{ c.expiry.strftime('%d %b') }}.</p>
+    {% if c.note %}<p class="small">{{ c.note }}</p>{% endif %}
+    <h3>Why I called it</h3>
+    <ol class="why-list">{% for w in c.why %}<li><span>{{ w }}</span></li>{% endfor %}</ol>
+    <h3>Second opinion from the AI</h3>
+    {% if c.ai_agrees is not none %}<p class="small"><b>{{ '✓ Agrees.' if c.ai_agrees else '✕ Disagrees.' }}</b> {{ c.ai_reason }}</p>
+    <p class="muted small">It saw: {{ MARKETS.get(c.ai_market, 'n/a')|lower }}. The rules saw: {{ MARKETS.get(c.market, 'n/a')|lower }}.</p>
+    {% else %}<p class="muted small">No answer in time.</p>{% endif %}
+  </div>
+  <div class="stack">
+    <div class="card">
+      <div class="card-head"><h3>What I saw: Sensex, {{ c.candle_minutes }}-minute candles</h3></div>
+      {{ candles(t.sensex_chart) }}
+    </div>
+    {% if t.option_chart %}
+    <div class="card">
+      <div class="card-head"><h3>What happened: the option's price</h3></div>
+      <div class="chart chart-sm" data-chart="price" data-json="{{ t.option_chart }}"></div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<h2>All trades</h2>
+<p class="muted small">Pick a trade to see what the strategy saw at that moment.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Time</th><th>Strategy</th><th>Option</th><th>Phone</th><th>AI</th><th class="num">Bought</th><th class="num">Sold</th><th>Result</th><th class="num">Profit or loss</th></tr></thead>
+  <tbody>{% for x in t.calls %}
+    <tr class="{{ 'picked' if x.call.id == c.id }}">
+      <td><a href="/options?call={{ x.call.id }}" {{ 'aria-current="true"'|safe if x.call.id == c.id }}>{{ x.call.called_at|clock }}</a></td><td>{{ x.strategy }}</td><td>{{ x.call.strike|int }} {{ x.call.side }}</td>
+      <td>{{ 'Sent' if x.call.alerted else '-' }}</td><td>{{ '-' if x.call.ai_agrees is none else 'Agrees' if x.call.ai_agrees else 'Disagrees' }}</td>
+      <td class="num">{{ '%.2f'|format(x.call.entry_price) if x.call.entry_price else '-' }}</td>
+      <td class="num">{{ '%.2f'|format(x.main.exit_price) if x.main.exit_price else '-' }}</td>
+      <td>{{ badge(x) }}</td>
+      <td class="num {{ 'good' if x.state == 'win' else 'bad' if x.state == 'loss' }}">{{ x.main.net|signed_rupees if x.main.net is not none else '-' }}</td>
+    </tr>{% endfor %}
+  </tbody></table></div>
+{% elif connected %}
+<div class="card">
+  {% if t.sensex_chart %}<div class="card-head"><h3>Sensex, 1-minute candles</h3></div>{{ candles(t.sensex_chart) }}{% endif %}
+  <div class="empty">{{ icon("clock") }}<h3>No calls {{ 'yet' if t.is_today else 'this day' }}</h3>
+    <p>A strategy trades only when its pattern appears. On a flat day there may be none.</p></div>
+</div>
+{% endif %}
+</div>
+
+{% if days %}<h2>Earlier days</h2>
+<p class="day-links">{% for d in days %}<a href="/options?day={{ d.isoformat() }}">{{ d.strftime('%d %b') }}</a> {% endfor %}</p>{% endif %}
+{% endblock %}
+
+{% macro badge(v) -%}
+<span class="pill {{ v.state }}">{{ {'win': '✓ ', 'loss': '✕ '}.get(v.state, '') }}{{ v.label }}</span>
+{%- endmacro %}
+{% macro candles(json) -%}
+<div class="chart" data-chart="candles" data-json="{{ json }}"></div>
+<div class="legend"><span><i class="k-up"></i>Rose</span><span><i class="k-down"></i>Fell</span><span><i class="k-line"></i>Average line (9 EMA)</span></div>
+{%- endmacro %}
+{% macro tone(net) -%}{{ 'good' if net > 0 else 'bad' if net < 0 }}{%- endmacro %}

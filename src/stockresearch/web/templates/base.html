@@ -8,16 +8,22 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css?v={{ ASSET_V }}">
   <script src="/static/app.js?v={{ ASSET_V }}" defer></script>
+  <script src="/static/options.js?v={{ ASSET_V }}" defer></script>
 </head>
 {% if user %}
 <body class="app">
 <div class="shell">
   <aside class="sidebar">
-    <a class="brand" href="/"><span class="brand-mark">{{ icon("logo") }}</span><span class="brand-text">Stock Research</span></a>
+    <a class="brand" href="/"><span class="brand-mark">{{ icon("logo") }}</span><span class="brand-text">{{ "Stock Research" if stocks_on else "Sensex Watcher" }}</span></a>
     {% set path = request.url.path %}
-    <p class="nav-label">Research</p>
+    <p class="nav-label">Sensex options</p>
+    <nav class="nav" aria-label="Sensex options">
+      <a href="/options" class="{{ 'active' if path == '/options' or (path == '/' and not stocks_on) }}">{{ icon("activity") }}<span>Today</span></a>
+      <a href="/options/progress" class="{{ 'active' if path == '/options/progress' }}">{{ icon("trend") }}<span>Daily progress</span></a>
+    </nav>
+    <p class="nav-label">{{ "Stocks" if stocks_on else "Stocks (paused)" }}</p>
     <nav class="nav" aria-label="Main">
-      <a href="/" class="{{ 'active' if path == '/' or path.startswith('/reports') or path.startswith('/stocks') or path.startswith('/documents') }}">{{ icon("sun") }}<span>Today's picks</span></a>
+      <a href="/picks" class="{{ 'active' if path == '/picks' or (path == '/' and stocks_on) or path.startswith('/reports') or path.startswith('/stocks') or path.startswith('/documents') }}">{{ icon("sun") }}<span>Today's picks</span></a>
       <a href="/track-record" class="{{ 'active' if path == '/track-record' }}">{{ icon("target") }}<span>App's track record</span></a>
       <a href="/practice" class="{{ 'active' if path == '/practice' }}">{{ icon("wallet") }}<span>My practice portfolio</span></a>
       <a href="/holdings" class="{{ 'active' if path.startswith('/holdings') }}">{{ icon("briefcase") }}<span>My holdings</span></a>
@@ -26,17 +32,17 @@
     <p class="nav-label">For checking</p>
     <nav class="nav" aria-label="Advanced">
       <a href="/backtest" class="{{ 'active' if path == '/backtest' }}">{{ icon("history") }}<span>Back-test</span></a>
-      <a href="/runs" class="{{ 'active' if path == '/runs' }}">{{ icon("activity") }}<span>System</span></a>
+      <a href="/runs" class="{{ 'active' if path == '/runs' }}">{{ icon("cpu") }}<span>System</span></a>
     </nav>
-    <div class="sidebar-foot">Research, not advice. Every claim links to its source.</div>
+    <div class="sidebar-foot">{{ "Research, not advice. Every claim links to its source." if stocks_on else "Paper money only. This app never places orders." }}</div>
   </aside>
   <div class="main">
     <header class="topbar">
-      <form class="search" method="post" action="/research" role="search">
+      {% if stocks_on %}<form class="search" method="post" action="/research" role="search">
         {{ icon("search", "ic-sm") }}
         <label class="sr-only" for="q">Research a stock</label>
         <input id="q" type="text" name="symbol" placeholder="Research a stock, e.g. TATAPOWER" autocomplete="off">
-      </form>
+      </form>{% endif %}
       <div class="topbar-right">
         <span class="user-chip"><span class="avatar">{{ user[:1] }}</span><span class="user-name">{{ user }}</span></span>
         <form class="inline" method="post" action="/logout">
@@ -44,9 +50,10 @@
         </form>
       </div>
     </header>
+    {% if demo %}<p class="demo-note"><b>Sample data.</b> The prices and AI opinions here are made up, to show the screens. They mean nothing.</p>{% endif %}
     <main class="content">
       {% block content %}{% endblock %}
-      <p class="footer-note">Automated research for personal use. Not investment advice and not a prediction: prices can fall
+      <p class="footer-note">Automated research and paper trading for personal use. Not investment advice and not a prediction: prices can fall
         as well as rise. Check the linked sources yourself before investing.</p>
     </main>
   </div>

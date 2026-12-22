@@ -10,7 +10,7 @@
     {% endif %}
   </div>
   {% if days|length > 1 %}
-  <form method="get" action="/" class="inline">
+  <form method="get" action="/picks" class="inline">
     <label class="sr-only" for="day">Earlier lists</label>
     <select id="day" name="day" class="btn-sm">
       {% for d in days %}<option value="{{ d }}" {{ 'selected' if run and run.started_at.date()|string == d|string }}>{{ d }}</option>{% endfor %}

@@ -10,11 +10,13 @@ import json
 import logging
 import re
 import time
+from dataclasses import replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from stockresearch.adapters.http import SourceUnavailable
+from stockresearch.domain.options import Opinion
 from stockresearch.ports import ResearchDocument
 
 log = logging.getLogger(__name__)
@@ -169,3 +171,66 @@ class GeminiResearcher:
                 else:
                     raise SourceUnavailable(f"Gemini call failed: {msg[:300]}") from e
         raise SourceUnavailable(f"Gemini gave no usable reply for {symbol}: {last}")
+
+
+# ---------------------------------------------------------------- second opinion on a Sensex call
+
+ADVISOR_TIMEOUT_MS = 10_000  # for each model
+ADVISOR_PROMPT = """You give a second opinion on a very short Sensex trade (about 5 to 20 minutes) that fixed rules have proposed.
+Judge only from the price data below. Do not assume any news. Be sceptical: most such trades fail, so agree only if the candles
+clearly support the direction. Do not give prices or targets.
+
+Reply with JSON only:
+{{"market": one of "up", "down", "sudden", "between", "flat", "agrees": true or false,
+"reason": "one plain sentence, 20 words at most"}}
+Meaning of market: up = rising steadily, down = falling steadily, sudden = sudden strong move,
+between = moving between two levels, flat = flat or messy.
+
+DATA
+{facts}
+"""
+
+
+class AiOpinion(BaseModel):
+    market: Literal["up", "down", "sudden", "between", "flat"]
+    agrees: bool
+    reason: str = Field(max_length=400)
+
+
+def parse_opinion(text: str) -> Opinion:
+    match = re.search(r"\{.*\}", text or "", flags=re.S)
+    if not match:
+        raise ValueError("no JSON object in the AI reply")
+    o = AiOpinion.model_validate(json.loads(match.group(0)))
+    return Opinion(o.agrees, o.market, " ".join(o.reason.split())[:200])
+
+
+class GeminiAdvisor:
+    """`models` is a comma-separated list. Busy models are common, so the next one is asked when one fails."""
+
+    def __init__(self, api_key: str, models: str) -> None:
+        from google import genai
+        from google.genai import types
+
+        self.models = [x.strip() for x in models.split(",") if x.strip()]
+        self.model_name = self.models[0]
+        self._client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=ADVISOR_TIMEOUT_MS))
+
+    def opinion(self, facts: dict[str, Any]) -> Opinion:
+        problems = []
+        for model in self.models:
+            try:
+                return replace(parse_opinion(self._ask(model, ADVISOR_PROMPT.format(facts=json.dumps(facts)))), model=model)
+            except (ValueError, ValidationError) as e:
+                problems.append(f"{model}: unusable reply ({type(e).__name__})")
+            except Exception as e:
+                problems.append(f"{model}: {type(e).__name__}: {str(e)[:60]}")
+        raise SourceUnavailable("; ".join(problems))
+
+    def _ask(self, model: str, prompt: str) -> str:
+        from google.genai import types
+
+        resp = self._client.models.generate_content(
+            model=model, contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json"))
+        return resp.text or ""

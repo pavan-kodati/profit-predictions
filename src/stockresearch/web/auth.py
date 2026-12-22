@@ -1,4 +1,4 @@
-"""Single-user login: signed session cookie, constant-time password check, and a failed-login limit."""
+"""Login: a signed session cookie, given after Google sign-in (invited people) or a password (one user, with a retry limit)."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ class LoginLimiter:
 
 
 def check_credentials(settings: Settings, user: str, password: str) -> bool:
-    if not settings.login_configured:
+    if settings.google_login or not settings.login_configured:
         return False
     ok_user = hmac.compare_digest(user.encode(), settings.app_user.encode())
     ok_pass = hmac.compare_digest(password.encode(), settings.app_password.get_secret_value().encode())
@@ -46,7 +46,9 @@ def check_credentials(settings: Settings, user: str, password: str) -> bool:
 
 def require_user(request: Request) -> str:
     user = request.session.get("user")
-    if not user:
+    cfg: Settings = request.app.state.container.settings
+    # Checked on every page, so removing an invitation works at once and old password sessions end.
+    if not user or (cfg.google_login and user not in cfg.invited):
         raise NotAuthenticated()
     return str(user)
 

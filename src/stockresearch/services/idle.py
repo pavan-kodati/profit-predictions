@@ -22,6 +22,9 @@ from stockresearch.services import repo
 # Monday to Friday, the server stays on for the day's scheduled jobs: publish 08:00, open check 09:20, market close 19:00.
 WORK_START = time(7, 15)
 WORK_END = time(20, 30)
+# With the stock side paused only the Sensex watcher runs: the server starts at 08:45 and the market closes at 15:30.
+WATCH_START = time(8, 30)
+WATCH_END = time(15, 45)
 MIN_UPTIME_MIN = 20  # never switch off right after a start, so a manual start gets time to be used
 VISIT_GRACE_MIN = 30  # stay on this long after the last signed-in page view
 QUEUE_MAX_AGE_HOURS = 6  # research requested longer ago than this no longer keeps the server on
@@ -36,22 +39,23 @@ class Decision:
     reason: str
 
 
-def in_work_window(now: datetime) -> bool:
-    return now.weekday() < 5 and WORK_START <= now.time() < WORK_END
+def work_window(stocks_on: bool) -> tuple[time, time]:
+    return (WORK_START, WORK_END) if stocks_on else (WATCH_START, WATCH_END)
 
 
 def decide(now: datetime, uptime_min: float | None, running_jobs: int, queue_items: int,
-           last_visit: datetime | None) -> Decision:
+           last_visit: datetime | None, stocks_on: bool = True) -> Decision:
     """The rules, in the order they are checked. Pure: no database, no clock."""
     if uptime_min is None:
         return Decision(False, "the uptime is unknown")
     if uptime_min < MIN_UPTIME_MIN:
         return Decision(False, f"it started only {uptime_min:.0f} minutes ago")
-    if in_work_window(now):
-        return Decision(False, f"it is inside the weekday work window ({WORK_START:%H:%M} to {WORK_END:%H:%M})")
+    start, end = work_window(stocks_on)
+    if now.weekday() < 5 and start <= now.time() < end:
+        return Decision(False, f"it is inside the weekday work window ({start:%H:%M} to {end:%H:%M})")
     if running_jobs:
         return Decision(False, f"{running_jobs} job(s) are still running")
-    if queue_items:
+    if queue_items and stocks_on:  # a paused queue would never empty
         return Decision(False, f"{queue_items} stock(s) are still waiting to be researched")
     if last_visit is not None and now - last_visit < timedelta(minutes=VISIT_GRACE_MIN):
         return Decision(False, f"you used the website {int((now - last_visit).total_seconds() // 60)} minutes ago")
@@ -100,4 +104,4 @@ def check(settings: Settings, sessions: sessionmaker[Session], now: datetime | N
         queued = s.scalar(select(func.count()).select_from(m.ResearchQueueItem).where(
             m.ResearchQueueItem.status.in_(("pending", "running")),
             m.ResearchQueueItem.requested_at >= now - timedelta(hours=QUEUE_MAX_AGE_HOURS))) or 0
-    return decide(now, uptime, jobs, queued, read_last_visit(settings.data_dir))
+    return decide(now, uptime, jobs, queued, read_last_visit(settings.data_dir), settings.stock_jobs_enabled)

@@ -57,7 +57,11 @@ EOF
 cp "$(dirname "$0")/stockresearch-idle.service" "$(dirname "$0")/stockresearch-idle.timer" "$UNIT_DIR/"
 chmod +x "$(dirname "$0")/../idle-shutdown.sh"
 
+# Sensex options watcher: weekdays from 08:55 until the market closes.
+cp "$(dirname "$0")/stockresearch-watch.service" "$(dirname "$0")/stockresearch-watch.timer" "$UNIT_DIR/"
+
 systemctl daemon-reload
+systemctl enable --now stockresearch-watch.timer
 systemctl enable --now stockresearch-backup.timer
 systemctl enable --now stockresearch-idle.timer
 systemctl list-timers 'stockresearch*'

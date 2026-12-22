@@ -1,0 +1,10 @@
+[Unit]
+Description=Stock research: start the Sensex watcher before the market opens
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:55:00 Asia/Kolkata
+# If the server starts late, begin at once. Outside market hours the watcher just ends.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

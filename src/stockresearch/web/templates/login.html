@@ -1,22 +1,26 @@
 {% extends "base.html" %}
 {% from "_ui.html" import icon %}
-{% block title %}Sign in · Stock Research{% endblock %}
+{% block title %}Sign in · Sensex Watcher{% endblock %}
 {% block auth %}
 {# Layout follows shadcn/ui block "login-02": form on the left, muted panel on the right. #}
 <div class="auth-shell">
   <section class="auth-form-wrap">
-    <a class="auth-logo" href="/login"><span class="brand-mark">{{ icon("logo") }}</span>Stock Research</a>
+    <a class="auth-logo" href="/login"><span class="brand-mark">{{ icon("logo") }}</span>Sensex Watcher</a>
     <div class="auth-center">
       <form class="auth-form" method="post" action="/login" novalidate>
         <div class="auth-title">
           <h1>Sign in to your account</h1>
-          <p>Enter your username and password to see today's research.</p>
+          <p>{{ "Only invited Google accounts can sign in." if google_login else "Enter your username and password." }}</p>
         </div>
         {% if not configured %}
-        <div class="notice error" role="alert">{{ icon("alert", "ic-sm") }}<span>Sign-in is turned off until APP_PASSWORD (12+ characters) and SESSION_SECRET (32+ characters) are set on the server.</span></div>
+        <div class="notice error" role="alert">{{ icon("alert", "ic-sm") }}<span>Sign-in is turned off until the sign-in settings are complete on the server.</span></div>
         {% endif %}
         {% if error %}<div class="notice error" role="alert">{{ icon("alert", "ic-sm") }}<span>{{ error }}</span></div>{% endif %}
         <input type="hidden" name="next" value="{{ next }}">
+        {% if google_login %}
+        {% if configured %}<a class="btn btn-primary btn-block" href="/auth/google?next={{ next|urlencode }}">Continue with Google</a>{% endif %}
+        <p class="auth-secure">{{ icon("lock", "ic-sm") }}<span>Encrypted connection. This site sees only your email address.</span></p>
+        {% else %}
         <div class="auth-fields">
           <div class="field">
             <label for="u">Username</label>
@@ -32,6 +36,7 @@
           <button class="btn btn-primary btn-block" type="submit">Sign in</button>
         </div>
         <p class="auth-secure">{{ icon("lock", "ic-sm") }}<span>Encrypted connection. Sign-in pauses after 5 wrong attempts.</span></p>
+        {% endif %}
       </form>
     </div>
   </section>
@@ -44,13 +49,13 @@
       </svg>
     </div>
     <blockquote>
-      <p>"Shares with a real, checkable reason to rise, rated 1 to 5, with every source one click away."</p>
-      <footer>Research for the Indian market, every morning at 8 am</footer>
+      <p>"Five strategies watch the Sensex side by side, and every trade shows what it saw."</p>
+      <footer>Paper money only. This app never places orders.</footer>
     </blockquote>
     <ul class="auth-points">
-      <li><span class="ic-wrap">{{ icon("shield") }}</span><div><b>Official sources first</b><span>Every claim is backed by an NSE filing or two newspapers.</span></div></li>
-      <li><span class="ic-wrap">{{ icon("wallet") }}</span><div><b>Practise before real money</b><span>Pretend trades show, in rupees, whether the picks work.</span></div></li>
-      <li><span class="ic-wrap">{{ icon("bell") }}</span><div><b>Exit alerts</b><span>Warnings on what you hold when the story changes.</span></div></li>
+      <li><span class="ic-wrap">{{ icon("shield") }}</span><div><b>Honest scoring</b><span>Charges come off every trade, and nothing is edited later.</span></div></li>
+      <li><span class="ic-wrap">{{ icon("wallet") }}</span><div><b>Practise before real money</b><span>Daily progress shows which strategy works, and in which market.</span></div></li>
+      <li><span class="ic-wrap">{{ icon("bell") }}</span><div><b>Alerts on your phone</b><span>The trades that suit the market, sent by Telegram.</span></div></li>
     </ul>
   </aside>
 </div>

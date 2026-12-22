@@ -22,6 +22,7 @@ def settings(tmp_path: Path) -> Settings:
         database_url=f"sqlite:///{tmp_path / 'test.db'}", data_dir=tmp_path, app_user="pavan",
         app_password=SecretStr("correct-horse-battery"), session_secret=SecretStr("x" * 40), cookie_secure=False,
         gemini_min_interval_seconds=0, min_turnover_cr=5, shortlist_per_group=10, app_url="http://testserver",
+        stock_jobs_enabled=True,
     )
 
 

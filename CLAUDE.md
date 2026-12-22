@@ -1,5 +1,7 @@
 # Stock Research Assistant (profit-predictions)
 
+**Since 22 Dec 2026 the main job is the Sensex options watcher (paper trades, Telegram); the stock side is paused.** See section 0 of the guide.
+
 A personal research assistant for the Indian stock market (Python 3.12, FastAPI, SQLite, Docker, hosted on one AWS
 EC2 server that starts on weekdays and switches itself off when idle). It emails up to 3 rated picks per company-size
 group each trading morning, keeps a pretend-money track record, and reviews the owner's real holdings. It never

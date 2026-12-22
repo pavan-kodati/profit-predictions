@@ -39,6 +39,13 @@ class TestDecision:
         assert not self.ok(datetime(2026, 11, 11, 7, 30)).ok and self.ok(datetime(2026, 11, 11, 7, 0)).ok is True
         assert not self.ok(datetime(2026, 11, 11, 20, 29)).ok and self.ok(datetime(2026, 11, 11, 20, 30)).ok
 
+    def test_with_stocks_paused_it_stays_on_for_market_hours_only(self) -> None:
+        def ok(h: int, mi: int, queue: int = 0) -> bool:
+            return idle.decide(datetime(2026, 11, 11, h, mi), 120.0, 0, queue, None, stocks_on=False).ok
+
+        assert not ok(8, 45) and not ok(15, 44) and ok(15, 45) and ok(8, 0)
+        assert ok(16, 0, queue=5)  # a paused research queue never empties
+
     def test_not_right_after_a_start_or_when_uptime_is_unknown(self) -> None:
         assert "started only" in self.ok(uptime_min=5.0).reason
         assert not self.ok(uptime_min=None).ok

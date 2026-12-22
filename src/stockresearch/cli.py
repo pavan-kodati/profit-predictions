@@ -1,5 +1,8 @@
 """Command-line entry points. The server's timers call these; you can also run them by hand.
 
+    stockresearch watch                    Sensex options: watch until the market closes, alert, paper trade
+    stockresearch options-check            Sensex options: check Groww and Telegram, step by step
+    stockresearch telegram-setup           find your Telegram chat id and send a test message
     stockresearch init-db                  create or upgrade the database
     stockresearch feasibility              check every data source (milestone M0)
     stockresearch bootstrap [--years 3]    load the stock list and price history (first run)
@@ -98,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init-db")
     sub.add_parser("feasibility")
+    sub.add_parser("watch")
+    sub.add_parser("options-check")
+    sub.add_parser("telegram-setup")
     b = sub.add_parser("bootstrap")
     b.add_argument("--years", type=int, default=1)
     mc = sub.add_parser("market-close")
@@ -135,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
 
 JOB_COMMANDS = {"bootstrap", "market-close", "collect", "research", "publish", "open-check", "backtest", "practice",
                 "practice-weekly"}
+# Paused with STOCK_JOBS_ENABLED=false (plan v6): these collect, rate, email and pretend-trade stocks.
+STOCK_JOBS = {"market-close", "collect", "research", "publish", "open-check", "practice", "practice-weekly"}
 
 
 def _dispatch(args: argparse.Namespace) -> int:
@@ -143,6 +151,31 @@ def _dispatch(args: argparse.Namespace) -> int:
         init_db()
         print("Database is up to date")
         return 0
+    if args.cmd in STOCK_JOBS:
+        from stockresearch.config import get_settings
+
+        if not get_settings().stock_jobs_enabled:
+            print(f"{args.cmd}: the stock side is paused (STOCK_JOBS_ENABLED=false), nothing done")
+            return 0
+    if args.cmd == "watch":
+        from stockresearch.services import options_watch
+
+        try:
+            print(options_watch.run(_container()))
+        except options_watch.AlreadyWatching as e:
+            print(e)
+            return 1
+        except KeyboardInterrupt:
+            print("Stopped. Run it again to carry on.")
+        return 0
+    if args.cmd == "options-check":
+        from stockresearch.services import options_check
+
+        return options_check.report(_container())
+    if args.cmd == "telegram-setup":
+        from stockresearch.services import options_check
+
+        return options_check.telegram_setup(_container().settings)
     if args.cmd == "feasibility":
         return cmd_feasibility()
     if args.cmd == "backup":

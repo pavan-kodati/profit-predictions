@@ -8,6 +8,8 @@ from typing import Any, Protocol
 
 import pandas as pd
 
+from stockresearch.domain.options import Candle, Opinion, OptionRow, Quote
+
 # ---------------------------------------------------------------- records crossing the boundary
 
 
@@ -136,6 +138,28 @@ class Researcher(Protocol):
     def analyse(self, symbol: str, name: str, facts: dict[str, Any], documents: list[ResearchDocument]) -> dict[str, Any]:
         """Return raw AI findings. The caller validates every quote and number before using any of it."""
         ...
+
+
+class OptionsData(Protocol):
+    """Read-only Sensex option prices. There is deliberately nothing here that can place an order."""
+
+    name: str  # shown in messages
+
+    def spot(self) -> float: ...
+    def candles(self, start: datetime, end: datetime) -> list[Candle]: ...
+    def next_expiry(self, day: date) -> date: ...
+    def chain(self, expiry: date) -> list[OptionRow]: ...
+    def quote(self, symbol: str) -> Quote: ...
+    def quotes(self, symbols: list[str]) -> dict[str, Quote]: ...  # without those that have no price
+    def lot_size(self, symbol: str) -> int: ...
+
+
+class Advisor(Protocol):
+    """An AI model's second opinion on a call. It never sets a price and cannot stop a paper trade."""
+
+    model_name: str
+
+    def opinion(self, facts: dict[str, Any]) -> Opinion: ...
 
 
 class Notifier(Protocol):

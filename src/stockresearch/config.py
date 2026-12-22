@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     app_url: str = "http://localhost:8000"
 
+    # Sign in with Google. When set, only the invited addresses can sign in and the password is switched off.
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    allowed_emails: str = ""  # comma-separated
+
     # Storage
     database_url: str = "sqlite:///data/app.db"
     data_dir: Path = Path("data")
@@ -58,6 +63,29 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_chat_id: str = ""
 
+    # Sensex options watcher (plan v6). Pretend money only; the app never places orders.
+    upstox_token: SecretStr = SecretStr("")  # free read-only "Analytics Token", lasts a year. Used before Groww if both are set
+    groww_api_key: SecretStr = SecretStr("")
+    groww_api_secret: SecretStr = SecretStr("")  # key + secret: needs a daily approval tap on Groww's page
+    groww_totp_secret: SecretStr = SecretStr("")  # or key + authenticator secret: logs in by itself
+    options_budget: float = Field(30000.0, gt=0)  # pretend money per call
+    options_max_lots: int = Field(7, ge=1)
+    options_target_points: float = Field(10.0, gt=0)
+    options_stop_points: float = Field(10.0, gt=0)
+    options_trades_per_strategy: int = Field(10, ge=1)  # paper trades a day for each of the five strategies
+    options_max_calls: int = Field(15, ge=1)  # alerts a day sent to the phone; there is no minimum
+    options_day_loss_limit: float = Field(3000.0, gt=0)  # no more alerts after they lose this much in a day
+    options_ai_model: str = "gemini-3.8-flash,gemini-3.5-flash-lite"  # second opinion, asked in this order; empty = GEMINI_MODEL
+    demo: bool = False  # shows a "sample data" banner on every page
+
+    # The stock side: picks, emails and stock pretend trades. Paused since plan v6; data and pages stay.
+    stock_jobs_enabled: bool = False
+
+    @property
+    def groww_enabled(self) -> bool:
+        return bool(self.groww_api_key.get_secret_value()
+                    and (self.groww_api_secret.get_secret_value() or self.groww_totp_secret.get_secret_value()))
+
     @property
     def ai_enabled(self) -> bool:
         return bool(self.gemini_api_key.get_secret_value())
@@ -71,8 +99,21 @@ class Settings(BaseSettings):
         return bool(self.telegram_bot_token.get_secret_value() and self.telegram_chat_id)
 
     @property
+    def invited(self) -> frozenset[str]:
+        return frozenset(x.strip().lower() for x in self.allowed_emails.split(",") if x.strip())
+
+    @property
+    def google_login(self) -> bool:
+        """Any Google setting switches the password off, so a half-finished setup is never open to it."""
+        return bool(self.google_client_id or self.google_client_secret.get_secret_value() or self.invited)
+
+    @property
     def login_configured(self) -> bool:
-        return len(self.app_password.get_secret_value()) >= 12 and len(self.session_secret.get_secret_value()) >= 32
+        if len(self.session_secret.get_secret_value()) < 32:
+            return False
+        if self.google_login:
+            return bool(self.google_client_id and self.google_client_secret.get_secret_value() and self.invited)
+        return len(self.app_password.get_secret_value()) >= 12
 
 
 @lru_cache(maxsize=1)

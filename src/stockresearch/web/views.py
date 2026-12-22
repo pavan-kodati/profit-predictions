@@ -19,9 +19,11 @@ from stockresearch.db import models as m
 from stockresearch.db.session import session_scope
 from stockresearch.domain import capgroup
 from stockresearch.domain.models import PICK_TYPE_LABEL, TIER_LABEL, PickType, Tier
+from stockresearch.domain.options import MARKETS
 from stockresearch.formatting import inr
-from stockresearch.services import holdings, idle, practice, rejections, repo, tracker
-from stockresearch.web.auth import check_credentials, require_user, same_origin
+from stockresearch.services import holdings, idle, options_report, practice, rejections, repo, tracker
+from stockresearch.web import google_login
+from stockresearch.web.auth import NotAuthenticated, check_credentials, require_user, same_origin
 from stockresearch.web.glossary import GLOSSARY
 
 router = APIRouter()
@@ -46,12 +48,12 @@ def _asset_version() -> str:
     """Short hash of the CSS and JS, added to their URLs so browsers fetch new files after each deploy."""
     static = Path(__file__).resolve().parent / "static"
     digest = hashlib.sha256()
-    for name in ("style.css", "app.js"):
+    for name in ("style.css", "app.js", "options.js"):
         digest.update((static / name).read_bytes())
     return digest.hexdigest()[:10]
 
 
-templates.env.globals.update(GLOSSARY=GLOSSARY, EXIT_WORDS=presenters.TRADE_EXIT_WORDS, ASSET_V=_asset_version(),
+templates.env.globals.update(GLOSSARY=GLOSSARY, MARKETS=MARKETS, EXIT_WORDS=presenters.TRADE_EXIT_WORDS, ASSET_V=_asset_version(),
                              GROUP_LABEL=capgroup.LABEL, GROUP_ONE=capgroup.SINGULAR, GROUP_HINT=capgroup.HINT,
                              GROUPS=capgroup.ORDER)
 templates.env.filters.update(
@@ -61,6 +63,7 @@ templates.env.filters.update(
     tier=lambda t: TIER_LABEL.get(Tier(int(t)), "Unknown"),
     score=lambda s: "n/a" if s is None else f"{float(s):.1f}",
     rupees=inr,
+    clock=lambda t: t.strftime("%I:%M %p").lstrip("0").lower(),
     signed_rupees=lambda x: inr(x, signed=True),
     plain=presenters.plain,
     group=lambda r: capgroup.resolve(r.data.get("cap_group")),
@@ -74,9 +77,17 @@ def container(request: Request) -> Container:
 
 def render(request: Request, template: str, **ctx: Any) -> HTMLResponse:
     ctx.setdefault("user", request.session.get("user"))
+    ctx["google_login"] = container(request).settings.google_login
+    ctx["stocks_on"] = container(request).settings.stock_jobs_enabled
+    ctx["demo"] = container(request).settings.demo
     if ctx["user"]:
         idle.touch_visit(container(request).settings.data_dir)  # keeps the server on while you are using it
     return templates.TemplateResponse(request, template, ctx)
+
+
+def local_path(path: str) -> str:
+    """Only pages of this site. Browsers read "/\\" like "//", which would lead to another site."""
+    return path if path.startswith("/") and not path.startswith("//") and "\\" not in path else "/"
 
 
 def check_origin(request: Request) -> None:
@@ -101,9 +112,12 @@ def health(request: Request) -> JSONResponse:
 
 @router.get("/login", response_model=None)
 def login_page(request: Request, next: str = "/") -> Response:
-    if request.session.get("user"):
+    try:
+        require_user(request)
         return RedirectResponse("/", status_code=303)
-    return render(request, "login.html", next=next if next.startswith("/") and not next.startswith("//") else "/",
+    except NotAuthenticated:
+        request.session.clear()
+    return render(request, "login.html", next=local_path(next),
                   configured=container(request).settings.login_configured, error=None)
 
 
@@ -114,7 +128,7 @@ def login(request: Request, username: Annotated[str, Form()], password: Annotate
     c = container(request)
     key = request.client.host if request.client else "unknown"
     limiter = request.app.state.limiter
-    safe_next = next if next.startswith("/") and not next.startswith("//") else "/"
+    safe_next = local_path(next)
     if limiter.blocked(key):
         return render(request, "login.html", next=safe_next, configured=True,
                       error="Too many failed attempts. Try again in 15 minutes.")
@@ -128,6 +142,38 @@ def login(request: Request, username: Annotated[str, Form()], password: Annotate
     return RedirectResponse(safe_next, status_code=303)
 
 
+@router.get("/auth/google", response_model=None)
+def google_start(request: Request, next: str = "/") -> Response:
+    cfg = container(request).settings
+    if not (cfg.google_login and cfg.login_configured):
+        raise HTTPException(404)
+    begun = google_login.start(cfg, local_path(next))
+    r = RedirectResponse(begun.url, status_code=303)
+    # Lax, not strict: the browser must send it back when Google returns the visitor to this site.
+    r.set_cookie(google_login.COOKIE, begun.cookie, max_age=google_login.COOKIE_AGE, path="/auth/google", httponly=True,
+                 samesite="lax", secure=cfg.cookie_secure)
+    return r
+
+
+@router.get("/auth/google/callback", response_model=None)
+def google_finish(request: Request, state: str = "", code: str = "") -> Response:
+    cfg = container(request).settings
+    if not (cfg.google_login and cfg.login_configured):
+        raise HTTPException(404)
+    try:
+        email, go_to = google_login.finish(cfg, request.cookies.get(google_login.COOKIE), state, code)
+    except google_login.LoginRefused as e:
+        r: Response = render(request, "login.html", next="/", configured=True, error=str(e))
+        r.status_code = 403
+    else:
+        request.session.clear()
+        request.session["user"] = email
+        # A page of our own, not a redirect: after a redirect chain from Google the strict session cookie would not be sent.
+        r = templates.TemplateResponse(request, "signed_in.html", {"next": go_to})
+    r.delete_cookie(google_login.COOKIE, path="/auth/google")
+    return r
+
+
 @router.post("/logout")
 def logout(request: Request) -> RedirectResponse:
     check_origin(request)
@@ -135,9 +181,35 @@ def logout(request: Request) -> RedirectResponse:
     return RedirectResponse("/login", status_code=303)
 
 
+# ---------------------------------------------------------------- Sensex watcher
+
+@router.get("/options", response_class=HTMLResponse)
+def watch(request: Request, user: User, day: date | None = None, call: int | None = None) -> HTMLResponse:
+    c = container(request)
+    with session_scope(c.sessions) as s:
+        now = (options_report.last_look(s) if c.settings.demo else None) or repo.now_ist()
+        t = options_report.today(s, now, day, call)
+        return render(request, "watch.html", t=t, cfg=c.settings, connected=c.options is not None or bool(t.calls),
+                      days=[d for d in options_report.days_with_calls(s) if d != t.day])
+
+
+@router.get("/options/progress", response_class=HTMLResponse)
+def watch_progress(request: Request, user: User) -> HTMLResponse:
+    c = container(request)
+    with session_scope(c.sessions) as s:
+        p = options_report.progress(s, c.settings)
+        return render(request, "watch_progress.html", p=p)
+
+
 # ---------------------------------------------------------------- picks and reports
 
-@router.get("/", response_class=HTMLResponse)
+@router.get("/", response_model=None)
+def home(request: Request, user: User, day: date | None = None) -> Response:
+    """The Sensex watcher while the stock side is paused, otherwise today's stock picks."""
+    return picks(request, user, day) if container(request).settings.stock_jobs_enabled else watch(request, user)
+
+
+@router.get("/picks", response_class=HTMLResponse)
 def picks(request: Request, user: User, day: date | None = None) -> HTMLResponse:
     c = container(request)
     with session_scope(c.sessions) as s:
