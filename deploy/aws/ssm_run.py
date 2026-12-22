@@ -26,7 +26,9 @@ if who != ACCOUNT:
 
 script = open(sys.argv[1], encoding="utf-8").read().replace("\r\n", "\n")
 timeout = int(sys.argv[2]) if len(sys.argv) > 2 else 300
-lines = ["cat > /tmp/job.sh <<'__STOCKRESEARCH_SCRIPT__'", *script.splitlines(), "__STOCKRESEARCH_SCRIPT__", "bash /tmp/job.sh"]
+# A new file each time: with one shared name, a second run overwrites the script the first is still reading, and it stops half-way.
+lines = ["job=$(mktemp)", "cat > \"$job\" <<'__STOCKRESEARCH_SCRIPT__'", *script.splitlines(), "__STOCKRESEARCH_SCRIPT__",
+         'bash "$job"; code=$?; rm -f "$job"; exit $code']
 with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
     json.dump({"commands": lines, "executionTimeout": [str(timeout)]}, f)
     params = f.name
