@@ -40,8 +40,8 @@ is still open. The other files in `docs/` are the detailed history; this one is 
 The app's main job is now to watch the Sensex through the market day, call option trades when a pattern appears, send them to
 Telegram and paper trade them (plan: `docs/PLAN-v6-sensex-options.md`). **The stock side is paused**
 (`STOCK_JOBS_ENABLED=false`): its jobs do nothing and send no email, but its data, pages and code stay. Everything in
-sections 1 to 7 about stocks describes what runs when that setting is `true`. The server is off and its weekday start schedule is
-disabled since 19 Dec 2026; the watcher runs on the laptop for now.
+sections 1 to 7 about stocks describes what runs when that setting is `true`. The new version was
+installed on the server on 22 Dec 2026, and the watcher runs there on weekdays.
 
 **How a call is made** (`domain/options.py`, rules version `opt-2`; `services/options_watch.py`)
 

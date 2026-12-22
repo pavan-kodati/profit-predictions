@@ -12,10 +12,12 @@ ACCOUNT = "542885031953"
 INSTANCE = "i-0fd78de66dca91278"
 BASE = ["aws", "--profile", "pavan-personal", "--region", "ap-south-1"]
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("AWS_") or k in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE")}
+ENV["PYTHONUTF8"] = "1"  # server output has characters the Windows default cannot show
+sys.stdout.reconfigure(encoding="utf-8")
 
 
 def aws(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([*BASE, *args], capture_output=True, text=True, env=ENV)
+    return subprocess.run([*BASE, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", env=ENV)
 
 
 who = aws("sts", "get-caller-identity", "--query", "Account", "--output", "text").stdout.strip()
