@@ -21,14 +21,14 @@ from stockresearch.domain import capgroup
 from stockresearch.domain.models import PICK_TYPE_LABEL, TIER_LABEL, PickType, Tier
 from stockresearch.domain.options import MARKETS
 from stockresearch.formatting import inr
-from stockresearch.services import holdings, idle, options_report, practice, rejections, repo, tracker
-from stockresearch.web import google_login
-from stockresearch.web.auth import NotAuthenticated, check_credentials, require_user, same_origin
+from stockresearch.services import accounts, holdings, idle, options_report, practice, rejections, repo, tracker
+from stockresearch.web.auth import current, require_user, require_viewer, same_origin, sign_in, start_session
 from stockresearch.web.glossary import GLOSSARY
 
 router = APIRouter()
 templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
-User = Annotated[str, Depends(require_user)]
+User = Annotated[str, Depends(require_user)]  # the admin
+Viewer = Annotated[str, Depends(require_viewer)]  # anyone invited: Sensex pages only
 MAX_UPLOAD = 1_000_000
 SYMBOL_RE = re.compile(r"^[A-Z0-9&\-]{1,20}$")
 
@@ -76,8 +76,8 @@ def container(request: Request) -> Container:
 
 
 def render(request: Request, template: str, **ctx: Any) -> HTMLResponse:
-    ctx.setdefault("user", request.session.get("user"))
-    ctx["google_login"] = container(request).settings.google_login
+    person = getattr(request.state, "person", None)
+    ctx["user"], ctx["is_admin"] = (person.name, person.is_admin) if person else (None, False)
     ctx["stocks_on"] = container(request).settings.stock_jobs_enabled
     ctx["demo"] = container(request).settings.demo
     if ctx["user"]:
@@ -112,11 +112,9 @@ def health(request: Request) -> JSONResponse:
 
 @router.get("/login", response_model=None)
 def login_page(request: Request, next: str = "/") -> Response:
-    try:
-        require_user(request)
+    if current(request):
         return RedirectResponse("/", status_code=303)
-    except NotAuthenticated:
-        request.session.clear()
+    request.session.clear()
     return render(request, "login.html", next=local_path(next),
                   configured=container(request).settings.login_configured, error=None)
 
@@ -132,46 +130,86 @@ def login(request: Request, username: Annotated[str, Form()], password: Annotate
     if limiter.blocked(key):
         return render(request, "login.html", next=safe_next, configured=True,
                       error="Too many failed attempts. Try again in 15 minutes.")
-    if not check_credentials(c.settings, username, password):
+    if not (c.settings.login_configured and sign_in(request, c, username, password)):
         limiter.fail(key)
         return render(request, "login.html", next=safe_next, configured=c.settings.login_configured,
-                      error="Wrong username or password.")
+                      error="Wrong email or password.")
     limiter.reset(key)
-    request.session.clear()
-    request.session["user"] = username
     return RedirectResponse(safe_next, status_code=303)
 
 
-@router.get("/auth/google", response_model=None)
-def google_start(request: Request, next: str = "/") -> Response:
-    cfg = container(request).settings
-    if not (cfg.google_login and cfg.login_configured):
-        raise HTTPException(404)
-    begun = google_login.start(cfg, local_path(next))
-    r = RedirectResponse(begun.url, status_code=303)
-    # Lax, not strict: the browser must send it back when Google returns the visitor to this site.
-    r.set_cookie(google_login.COOKIE, begun.cookie, max_age=google_login.COOKIE_AGE, path="/auth/google", httponly=True,
-                 samesite="lax", secure=cfg.cookie_secure)
-    return r
+@router.get("/join/{token}", response_class=HTMLResponse)
+def join_page(request: Request, token: str) -> HTMLResponse:
+    return _join(request, token)
 
 
-@router.get("/auth/google/callback", response_model=None)
-def google_finish(request: Request, state: str = "", code: str = "") -> Response:
-    cfg = container(request).settings
-    if not (cfg.google_login and cfg.login_configured):
-        raise HTTPException(404)
+@router.post("/join/{token}", response_model=None)
+def join(request: Request, token: str, password: Annotated[str, Form()], again: Annotated[str, Form()]) -> Response:
+    check_origin(request)
     try:
-        email, go_to = google_login.finish(cfg, request.cookies.get(google_login.COOKIE), state, code)
-    except google_login.LoginRefused as e:
-        r: Response = render(request, "login.html", next="/", configured=True, error=str(e))
-        r.status_code = 403
-    else:
-        request.session.clear()
-        request.session["user"] = email
-        # A page of our own, not a redirect: after a redirect chain from Google the strict session cookie would not be sent.
-        r = templates.TemplateResponse(request, "signed_in.html", {"next": go_to})
-    r.delete_cookie(google_login.COOKIE, path="/auth/google")
+        with session_scope(container(request).sessions) as s:
+            a = accounts.join(s, token, password, again)
+            start_session(request, a.email, accounts.stamp(a))
+    except accounts.AccountError as e:
+        return _join(request, token, str(e))
+    return RedirectResponse("/", status_code=303)
+
+
+def _join(request: Request, token: str, error: str | None = None) -> HTMLResponse:
+    with session_scope(container(request).sessions) as s:
+        found = accounts.open_invite(s, token)
+        known = bool(found and s.scalar(select(m.Account).where(m.Account.email == found.email, m.Account.active.is_(True))))
+        r = render(request, "join.html", token=token, email=found.email if found else None, known=known, error=error,
+                   least=accounts.MIN_PASSWORD)
+    r.status_code = 200 if found else 404
     return r
+
+
+# ---------------------------------------------------------------- people (admin)
+
+@router.get("/people", response_class=HTMLResponse)
+def people_page(request: Request, user: User, msg: str = "", err: str = "") -> HTMLResponse:
+    return _people(request, msg=msg, err=err)
+
+
+@router.post("/people/invite", response_class=HTMLResponse)
+def invite_person(request: Request, user: User, email: Annotated[str, Form()],
+                  admin: Annotated[str, Form()] = "") -> HTMLResponse:
+    check_origin(request)
+    c = container(request)
+    try:
+        with session_scope(c.sessions) as s:
+            token = accounts.invite(s, email, admin == "1")
+    except accounts.AccountError as e:
+        return _people(request, err=str(e))
+    # Shown on this page and not passed on in an address, so the secret does not end up in the browser history.
+    return _people(request, link=f"{c.settings.app_url.rstrip('/')}/join/{token}", link_for=accounts.clean_email(email),
+                   link_until=repo.now_ist() + accounts.INVITE_LASTS)
+
+
+@router.post("/people/{account_id}/remove")
+def remove_person(request: Request, account_id: int, user: User) -> RedirectResponse:
+    check_origin(request)
+    try:
+        with session_scope(container(request).sessions) as s:
+            accounts.remove(s, account_id, user)
+        return RedirectResponse("/people?msg=Removed. They can no longer sign in.", status_code=303)
+    except accounts.AccountError as e:
+        return RedirectResponse(f"/people?err={e}", status_code=303)
+
+
+@router.post("/people/invites/{invite_id}/cancel")
+def cancel_invite(request: Request, invite_id: int, user: User) -> RedirectResponse:
+    check_origin(request)
+    with session_scope(container(request).sessions) as s:
+        accounts.cancel_invite(s, invite_id)
+    return RedirectResponse("/people?msg=Invitation cancelled. The link no longer works.", status_code=303)
+
+
+def _people(request: Request, **ctx: Any) -> HTMLResponse:
+    with session_scope(container(request).sessions) as s:
+        joined, invites = accounts.people(s)
+        return render(request, "people.html", accounts=joined, invites=invites, setup=not accounts.has_admin(s), **ctx)
 
 
 @router.post("/logout")
@@ -184,7 +222,7 @@ def logout(request: Request) -> RedirectResponse:
 # ---------------------------------------------------------------- Sensex watcher
 
 @router.get("/options", response_class=HTMLResponse)
-def watch(request: Request, user: User, day: date | None = None, call: int | None = None) -> HTMLResponse:
+def watch(request: Request, user: Viewer, day: date | None = None, call: int | None = None) -> HTMLResponse:
     c = container(request)
     with session_scope(c.sessions) as s:
         now = (options_report.last_look(s) if c.settings.demo else None) or repo.now_ist()
@@ -194,7 +232,7 @@ def watch(request: Request, user: User, day: date | None = None, call: int | Non
 
 
 @router.get("/options/progress", response_class=HTMLResponse)
-def watch_progress(request: Request, user: User) -> HTMLResponse:
+def watch_progress(request: Request, user: Viewer) -> HTMLResponse:
     c = container(request)
     with session_scope(c.sessions) as s:
         p = options_report.progress(s, c.settings)
@@ -204,9 +242,10 @@ def watch_progress(request: Request, user: User) -> HTMLResponse:
 # ---------------------------------------------------------------- picks and reports
 
 @router.get("/", response_model=None)
-def home(request: Request, user: User, day: date | None = None) -> Response:
+def home(request: Request, user: Viewer, day: date | None = None) -> Response:
     """The Sensex watcher while the stock side is paused, otherwise today's stock picks."""
-    return picks(request, user, day) if container(request).settings.stock_jobs_enabled else watch(request, user)
+    stocks = container(request).settings.stock_jobs_enabled and request.state.person.is_admin
+    return picks(request, user, day) if stocks else watch(request, user)
 
 
 @router.get("/picks", response_class=HTMLResponse)

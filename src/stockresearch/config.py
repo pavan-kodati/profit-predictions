@@ -22,11 +22,6 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     app_url: str = "http://localhost:8000"
 
-    # Sign in with Google. When set, only the invited addresses can sign in and the password is switched off.
-    google_client_id: str = ""
-    google_client_secret: SecretStr = SecretStr("")
-    allowed_emails: str = ""  # comma-separated
-
     # Storage
     database_url: str = "sqlite:///data/app.db"
     data_dir: Path = Path("data")
@@ -99,21 +94,13 @@ class Settings(BaseSettings):
         return bool(self.telegram_bot_token.get_secret_value() and self.telegram_chat_id)
 
     @property
-    def invited(self) -> frozenset[str]:
-        return frozenset(x.strip().lower() for x in self.allowed_emails.split(",") if x.strip())
-
-    @property
-    def google_login(self) -> bool:
-        """Any Google setting switches the password off, so a half-finished setup is never open to it."""
-        return bool(self.google_client_id or self.google_client_secret.get_secret_value() or self.invited)
-
-    @property
     def login_configured(self) -> bool:
-        if len(self.session_secret.get_secret_value()) < 32:
-            return False
-        if self.google_login:
-            return bool(self.google_client_id and self.google_client_secret.get_secret_value() and self.invited)
-        return len(self.app_password.get_secret_value()) >= 12
+        return len(self.session_secret.get_secret_value()) >= 32
+
+    @property
+    def password_configured(self) -> bool:
+        """The first login, from .env. It stops working once an admin account exists."""
+        return self.login_configured and len(self.app_password.get_secret_value()) >= 12
 
 
 @lru_cache(maxsize=1)

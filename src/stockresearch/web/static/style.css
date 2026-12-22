@@ -142,7 +142,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .score-pill { display: inline-flex; justify-content: center; min-width: 40px; padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* Input, Label, Button */
 input, select, button { font: inherit; color: inherit; }
-input[type=text], input[type=password], input[type=number], input[type=date], input[type=file], select { width: 100%; min-width: 0; height: 36px; padding: 4px 12px; background: transparent; border: 1px solid var(--input); border-radius: var(--radius-md); box-shadow: var(--shadow-xs); font-size: .875rem; outline: none; }
+input[type=text], input[type=email], input[type=password], input[type=number], input[type=date], input[type=file], select { width: 100%; min-width: 0; height: 36px; padding: 4px 12px; background: transparent; border: 1px solid var(--input); border-radius: var(--radius-md); box-shadow: var(--shadow-xs); font-size: .875rem; outline: none; }
 input::placeholder { color: var(--muted-foreground); }
 input:focus-visible, select:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent); outline: none; }
 label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 500; line-height: 1; }
@@ -363,3 +363,7 @@ tr.picked { background: var(--muted); } .day-links { display: flex; flex-wrap: w
 @media (max-width: 860px) { .chart { height: 280px; } .chart-sm { height: 200px; } }
 .live p b, td.num { white-space: nowrap; }
 td > a { white-space: nowrap; }
+.copy-row { display: flex; gap: 8px; margin-top: 12px; } .copy-row input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: .8125rem; }
+.check { display: flex; align-items: center; gap: 8px; margin: 12px 0 16px; font-size: .875rem; } .check input { width: 16px; height: 16px; accent-color: var(--primary); }
+.auth-solo { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; min-height: 100svh; padding: 24px; }
+.auth-solo .hint { margin: 0; color: var(--muted-foreground); font-size: .75rem; } .auth-solo .btn-block { max-width: 320px; }

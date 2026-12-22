@@ -10,21 +10,17 @@
       <form class="auth-form" method="post" action="/login" novalidate>
         <div class="auth-title">
           <h1>Sign in to your account</h1>
-          <p>{{ "Only invited Google accounts can sign in." if google_login else "Enter your username and password." }}</p>
+          <p>Only invited people can sign in.</p>
         </div>
         {% if not configured %}
         <div class="notice error" role="alert">{{ icon("alert", "ic-sm") }}<span>Sign-in is turned off until the sign-in settings are complete on the server.</span></div>
         {% endif %}
         {% if error %}<div class="notice error" role="alert">{{ icon("alert", "ic-sm") }}<span>{{ error }}</span></div>{% endif %}
         <input type="hidden" name="next" value="{{ next }}">
-        {% if google_login %}
-        {% if configured %}<a class="btn btn-primary btn-block" href="/auth/google?next={{ next|urlencode }}">Continue with Google</a>{% endif %}
-        <p class="auth-secure">{{ icon("lock", "ic-sm") }}<span>Encrypted connection. This site sees only your email address.</span></p>
-        {% else %}
         <div class="auth-fields">
           <div class="field">
-            <label for="u">Username</label>
-            <input id="u" type="text" name="username" placeholder="pavan" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+            <label for="u">Email</label>
+            <input id="u" type="text" name="username" placeholder="name@gmail.com" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
           </div>
           <div class="field">
             <label for="p">Password</label>
@@ -35,8 +31,7 @@
           </div>
           <button class="btn btn-primary btn-block" type="submit">Sign in</button>
         </div>
-        <p class="auth-secure">{{ icon("lock", "ic-sm") }}<span>Encrypted connection. Sign-in pauses after 5 wrong attempts.</span></p>
-        {% endif %}
+        <p class="auth-secure">{{ icon("lock", "ic-sm") }}<span>Encrypted connection. Sign-in pauses after 5 wrong attempts. Forgot your password? Ask the admin for a new link.</span></p>
       </form>
     </div>
   </section>

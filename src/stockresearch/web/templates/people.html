@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon %}
+{% block title %}People · Sensex Watcher{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>People</h1><p>Who can sign in. Invited people see only the Sensex pages, never your holdings or practice trades.</p></div></div>
+{% if msg %}<div class="notice good">{{ icon("check", "ic-sm") }}<span>{{ msg }}</span></div>{% endif %}
+{% if err %}<div class="notice error" role="alert">{{ icon("alert", "ic-sm") }}<span>{{ err }}</span></div>{% endif %}
+
+{% if link %}
+<div class="card"><h3>Send this link to {{ link_for }}</h3>
+  <p class="muted small">Send it yourself, by WhatsApp or email. It works once, until {{ link_until.strftime('%d %B') }}, and it is shown only now. It opens only while the server is on (weekdays, 8:45 am to about 3:45 pm).</p>
+  <div class="copy-row"><input id="invite-link" type="text" readonly value="{{ link }}" aria-label="Invitation link"><button class="btn btn-primary" type="button" data-copy="invite-link">Copy</button></div>
+</div>
+{% elif setup %}
+<div class="notice">{{ icon("info", "ic-sm") }}<span>Start with yourself: invite your own Gmail and tick "Admin". Once you join, the old username and password stop working.</span></div>
+{% endif %}
+
+<h2>Invite someone</h2>
+<form class="card" method="post" action="/people/invite">
+  <div class="field"><label for="e">Email address</label><input id="e" type="email" name="email" placeholder="name@gmail.com" autocomplete="off" required></div>
+  <label class="check"><input type="checkbox" name="admin" value="1"{{ ' checked' if setup and not link }}> Admin: sees everything and can invite people</label>
+  <button class="btn btn-primary" type="submit">Create invitation link</button>
+</form>
+
+{% if accounts %}
+<h2>Can sign in</h2>
+<div class="table-wrap"><table><thead><tr><th>Email</th><th>Role</th><th>Joined</th><th></th></tr></thead><tbody>
+{% for a in accounts %}<tr><td>{{ a.email }}{{ ' (you)' if a.email == user }}</td><td>{{ 'Admin' if a.is_admin else 'Viewer' }}</td><td>{{ a.created_at.strftime('%d %b %Y') }}</td>
+<td class="num"><form class="inline" method="post" action="/people/invite"><input type="hidden" name="email" value="{{ a.email }}"><button class="btn btn-sm" type="submit">New password link</button></form>
+{% if a.email != user %}<form class="inline" method="post" action="/people/{{ a.id }}/remove" data-confirm="Remove {{ a.email }}? They are signed out at once."><button class="btn btn-sm" type="submit">Remove</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% if invites %}
+<h2>Invited, not joined yet</h2>
+<div class="table-wrap"><table><thead><tr><th>Email</th><th>Role</th><th>Link works until</th><th></th></tr></thead><tbody>
+{% for i in invites %}<tr><td>{{ i.email }}</td><td>{{ 'Admin' if i.is_admin else 'Viewer' }}</td><td>{{ i.expires_at.strftime('%d %b') }}</td>
+<td class="num"><form class="inline" method="post" action="/people/invites/{{ i.id }}/cancel"><button class="btn btn-sm" type="submit">Cancel</button></form></td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endblock %}

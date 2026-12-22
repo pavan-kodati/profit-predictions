@@ -104,6 +104,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("watch")
     sub.add_parser("options-check")
     sub.add_parser("telegram-setup")
+    iv = sub.add_parser("invite", help="Print an invitation link; also the way back in if every admin is locked out")
+    iv.add_argument("email")
+    iv.add_argument("--admin", action="store_true")
     b = sub.add_parser("bootstrap")
     b.add_argument("--years", type=int, default=1)
     mc = sub.add_parser("market-close")
@@ -176,6 +179,15 @@ def _dispatch(args: argparse.Namespace) -> int:
         from stockresearch.services import options_check
 
         return options_check.telegram_setup(_container().settings)
+    if args.cmd == "invite":
+        from stockresearch.db.session import session_scope
+        from stockresearch.services import accounts
+
+        c = _container()
+        with session_scope(c.sessions) as s:
+            token = accounts.invite(s, args.email, args.admin)
+        print(f"{c.settings.app_url.rstrip('/')}/join/{token}")
+        return 0
     if args.cmd == "feasibility":
         return cmd_feasibility()
     if args.cmd == "backup":

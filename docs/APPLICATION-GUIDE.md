@@ -75,9 +75,12 @@ daily login and no fixed IP. Groww (`adapters/groww.py`, Rs 499 a month) is used
 
 **Not built yet** (plan step 4): the daily learning routine, and expiry days scored separately. **Not verified:** live prices with a real token.
 
-**Signing in** When the Google settings are filled in, only the addresses in `ALLOWED_EMAILS` can sign in, with Google, and the
-password is switched off (`web/google_login.py`). Invitations are checked on every page, so removing one works at once. The redirect
-address in Google's console must be `APP_URL` + `/auth/google/callback`.
+**Signing in** By invitation (`services/accounts.py`, tables `accounts` and `invites`, migration 0007). An admin opens **People**, enters
+an email address and gets a link to send. The link works once, for 7 days; the person opens it and chooses a password (12+
+characters). Only fingerprints of links and passwords are stored. Admins see everything; other people see only the Sensex pages
+(`Viewer` in `web/views.py`; every other page needs `User`, the admin). Accounts are checked on every page, so removing someone or
+changing a password works at once. `APP_USER` and `APP_PASSWORD` are only the first way in: they stop working once an admin has
+joined. Forgotten password: an admin makes a new link, or run `stockresearch invite EMAIL --admin` on the server.
 
 **Server hours while stocks are paused** Start 08:45, Monday to Friday (AWS schedule). `stockresearch-watch.timer` starts the watcher at
 08:55. The server switches off at the first idle check after 15:45, unless you used the website in the last 30 minutes. On the old
@@ -503,7 +506,7 @@ Set in a `.env` file (copy `.env.example`). On the server the file is `/opt/stoc
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `APP_USER`, `APP_PASSWORD`, `SESSION_SECRET` | admin, none, none | Website login. Password 12+ characters, secret 32+ |
+| `APP_USER`, `APP_PASSWORD`, `SESSION_SECRET` | admin, none, none | First website login, until an admin joins by invitation. Password 12+ characters, secret 32+ |
 | `APP_URL` | http://localhost:8000 | Public address used for links in emails |
 | `DOMAIN` | none | Host name Caddy gets an https certificate for |
 | `COOKIE_SECURE` | true | Set `false` only on a laptop over plain http |
@@ -526,7 +529,6 @@ Set in a `.env` file (copy `.env.example`). On the server the file is `/opt/stoc
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_TO` | Gmail, 587 | Email (Gmail app password) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Telegram: option calls, and stock alerts if those run |
 | `UPSTOX_TOKEN` | empty | Free Sensex prices, read-only, lasts a year |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ALLOWED_EMAILS` | empty | Google sign-in for invited people; any of them switches the password off |
 | `GROWW_API_KEY` with `GROWW_TOTP_SECRET` or `GROWW_API_SECRET` | empty | Sensex prices. The secret needs a daily approval on Groww's page |
 | `OPTIONS_BUDGET`, `OPTIONS_MAX_LOTS`, `OPTIONS_TARGET_POINTS`, `OPTIONS_STOP_POINTS`, `OPTIONS_TRADES_PER_STRATEGY`, `OPTIONS_MAX_CALLS`, `OPTIONS_DAY_LOSS_LIMIT` | 30000, 7, 10, 10, 10, 15, 3000 | The paper trades; the last two limit alerts only |
 | `OPTIONS_AI_MODEL` | `gemini-3.8-flash,gemini-3.5-flash-lite` | Gemini models for the second opinion; the next is asked when one is busy |

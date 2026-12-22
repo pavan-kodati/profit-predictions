@@ -7,13 +7,13 @@ import secrets
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from stockresearch.container import Container
 from stockresearch.web import views
-from stockresearch.web.auth import LoginLimiter, NotAuthenticated
+from stockresearch.web.auth import AdminsOnly, LoginLimiter, NotAuthenticated
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).resolve().parent
@@ -38,7 +38,7 @@ def create_app(container: Container | None = None) -> FastAPI:
     settings = container.settings
     secret = settings.session_secret.get_secret_value()
     if not settings.login_configured:
-        log.warning("APP_PASSWORD (12+ chars) and SESSION_SECRET (32+ chars) are not set: login is disabled")
+        log.warning("SESSION_SECRET (32+ chars) is not set: login is disabled")
         secret = secret or secrets.token_urlsafe(48)
 
     app = FastAPI(title="Stock Research", docs_url=None, redoc_url=None, openapi_url=None)
@@ -59,6 +59,12 @@ def create_app(container: Container | None = None) -> FastAPI:
     @app.exception_handler(NotAuthenticated)
     async def to_login(request: Request, _exc: NotAuthenticated) -> RedirectResponse:
         return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
+
+    @app.exception_handler(AdminsOnly)
+    async def to_sensex(request: Request, _exc: AdminsOnly) -> Response:
+        if request.method == "GET":
+            return RedirectResponse("/options", status_code=303)
+        return JSONResponse({"detail": "Only an admin can do this"}, status_code=403)
 
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     app.include_router(views.router)

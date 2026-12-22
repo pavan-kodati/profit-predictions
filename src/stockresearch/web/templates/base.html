@@ -21,6 +21,7 @@
       <a href="/options" class="{{ 'active' if path == '/options' or (path == '/' and not stocks_on) }}">{{ icon("activity") }}<span>Today</span></a>
       <a href="/options/progress" class="{{ 'active' if path == '/options/progress' }}">{{ icon("trend") }}<span>Daily progress</span></a>
     </nav>
+    {% if is_admin %}
     <p class="nav-label">{{ "Stocks" if stocks_on else "Stocks (paused)" }}</p>
     <nav class="nav" aria-label="Main">
       <a href="/picks" class="{{ 'active' if path == '/picks' or (path == '/' and stocks_on) or path.startswith('/reports') or path.startswith('/stocks') or path.startswith('/documents') }}">{{ icon("sun") }}<span>Today's picks</span></a>
@@ -33,12 +34,14 @@
     <nav class="nav" aria-label="Advanced">
       <a href="/backtest" class="{{ 'active' if path == '/backtest' }}">{{ icon("history") }}<span>Back-test</span></a>
       <a href="/runs" class="{{ 'active' if path == '/runs' }}">{{ icon("cpu") }}<span>System</span></a>
+      <a href="/people" class="{{ 'active' if path.startswith('/people') }}">{{ icon("shield") }}<span>People</span></a>
     </nav>
+    {% endif %}
     <div class="sidebar-foot">{{ "Research, not advice. Every claim links to its source." if stocks_on else "Paper money only. This app never places orders." }}</div>
   </aside>
   <div class="main">
     <header class="topbar">
-      {% if stocks_on %}<form class="search" method="post" action="/research" role="search">
+      {% if stocks_on and is_admin %}<form class="search" method="post" action="/research" role="search">
         {{ icon("search", "ic-sm") }}
         <label class="sr-only" for="q">Research a stock</label>
         <input id="q" type="text" name="symbol" placeholder="Research a stock, e.g. TATAPOWER" autocomplete="off">

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_ui.html" import icon %}
+{% block title %}Join · Sensex Watcher{% endblock %}
+{% block auth %}
+<div class="auth-solo">
+  <span class="auth-logo"><span class="brand-mark">{{ icon("logo") }}</span>Sensex Watcher</span>
+  {% if email %}
+  <form class="auth-form" method="post" action="/join/{{ token }}">
+    <div class="auth-title"><h1>{{ 'Choose a new password' if known else 'Create your account' }}</h1><p>{{ 'For' if known else 'You have been invited as' }} <b>{{ email }}</b></p></div>
+    {% if error %}<div class="notice error" role="alert">{{ icon("alert", "ic-sm") }}<span>{{ error }}</span></div>{% endif %}
+    <input type="hidden" name="username" value="{{ email }}" autocomplete="username">
+    <div class="auth-fields">
+      <div class="field"><label for="p">Password</label>
+        <div class="pw-wrap"><input id="p" type="password" name="password" autocomplete="new-password" minlength="{{ least }}" required autofocus>
+          <button class="pw-toggle" type="button" data-toggle-password="p" aria-label="Show password" aria-pressed="false">{{ icon("eye", "ic-sm") }}</button></div>
+        <p class="hint">At least {{ least }} characters. A short sentence works well. Do not reuse your Gmail password.</p></div>
+      <div class="field"><label for="p2">Type it again</label><input id="p2" type="password" name="again" autocomplete="new-password" required></div>
+      <button class="btn btn-primary btn-block" type="submit">{{ 'Save and sign in' if known else 'Create account' }}</button>
+    </div>
+  </form>
+  {% else %}
+  <div class="auth-title"><h1>This link does not work</h1><p>It has expired, was already used, or was replaced by a newer one. Ask for a new link.</p></div>
+  <a class="btn btn-block" href="/login">Go to sign in</a>
+  {% endif %}
+</div>
+{% endblock %}

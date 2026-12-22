@@ -21,6 +21,17 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
+  // Copy the invitation link.
+  document.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const input = document.getElementById(btn.dataset.copy);
+      if (!input) return;
+      input.select();
+      try { await navigator.clipboard.writeText(input.value); btn.textContent = "Copied"; }
+      catch { btn.textContent = "Press Ctrl+C"; }
+    });
+  });
+
   // Risk calculator (plan E7): shows the loss in rupees if the stop level is hit. Informs, does not decide.
   const box = document.getElementById("risk-calc");
   if (box) {

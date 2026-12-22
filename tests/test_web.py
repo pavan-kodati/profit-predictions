@@ -36,7 +36,7 @@ def test_health_is_public(client: TestClient) -> None:
 def test_wrong_password_and_lockout(client: TestClient) -> None:
     for _ in range(5):
         r = client.post("/login", data={"username": "pavan", "password": "nope"})
-        assert "Wrong username or password" in r.text
+        assert "Wrong email or password" in r.text
     r = client.post("/login", data={"username": "pavan", "password": "correct-horse-battery"})
     assert "Too many failed attempts" in r.text
 
