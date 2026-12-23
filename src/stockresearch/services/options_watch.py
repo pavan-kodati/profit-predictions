@@ -229,14 +229,20 @@ class Watcher:
 
     def _alerts_off(self, now: datetime, calls: list[m.OptionCall]) -> str:
         """Why calls are only traded in the background for now, or an empty string."""
-        cfg, sent = self.c.settings, [x for x in calls if x.alerted]
-        if any(is_open(x) for x in sent):
+        if any(is_open(x) for x in calls if x.alerted):
             return "you already have an alert to follow"
-        if len(sent) >= cfg.options_max_calls:
-            return "today's number of alerts was reached"
         with session_scope(self.c.sessions) as s:
-            if sum(nets(s, now.date(), alerted_only=True)) <= -cfg.options_day_loss_limit:
-                return f"today's alerts reached the {inr(cfg.options_day_loss_limit)} paper loss limit"
+            return self._alerts_over(s, now.date())
+
+    def _alerts_over(self, s: Session, day: date) -> str:
+        """Why no more alerts will be sent today, or an empty string."""
+        cfg = self.c.settings
+        sent = s.scalar(select(func.count()).select_from(m.OptionCall).where(
+            m.OptionCall.day == day, m.OptionCall.alerted.is_(True))) or 0
+        if sent >= cfg.options_max_calls:
+            return "today's number of alerts was reached"
+        if sum(nets(s, day, alerted_only=True)) <= -cfg.options_day_loss_limit:
+            return f"today's alerts reached the {inr(cfg.options_day_loss_limit)} paper loss limit"
         return ""
 
     def _quote(self, symbol: str) -> Quote:
@@ -354,7 +360,18 @@ class Watcher:
             except Exception as e:
                 log.warning("prices of open trades: %s", e)
             for call in calls:
+                was_open = is_open(call)
                 self._follow_one(s, call, now)
+                if call.alerted and was_open and not is_open(call):
+                    self._tell_if_over(s, now)
+
+    def _tell_if_over(self, s: Session, now: datetime) -> None:
+        """Say so when the alert that just ended was the day's last. Later calls are silent, so this is sent once."""
+        s.flush()
+        why = self._alerts_over(s, now.date())
+        self._send(bool(why) and now.time() < rules.LAST_CALL, "🔕 No more alerts today",
+                   f"Reason: {why}. I keep trading on paper without messages, so silence does not mean the market is quiet.\n"
+                   f"See the trades: {self.c.settings.app_url}/options")
 
     def _follow_one(self, s: Session, call: m.OptionCall, now: datetime) -> None:
         last = s.scalar(select(m.OptionTick).where(m.OptionTick.call_id == call.id).order_by(m.OptionTick.at.desc()).limit(1))

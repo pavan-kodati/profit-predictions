@@ -164,6 +164,23 @@ def test_loss_limit_stops_alerts_but_not_paper_trades(container: Container, phon
     assert sum(x.alerted for x in made) == 1 and len(made) > 1
     assert any("loss limit" in x.note for x in made if not x.alerted)
     assert sum(x[0].startswith("🟢 BUY") for x in phone.sent) == 1
+    over = [i for i, x in enumerate(phone.sent) if x[0].startswith("🔕 No more alerts")]
+    assert len(over) == 1 and "loss limit" in phone.sent[over[0]][1]  # said once, right after the trade that caused it
+    assert phone.sent[over[0] - 1][0].startswith("❌ Stop hit")
+
+
+def test_reaching_the_number_of_alerts_is_said_once(container: Container, phone: Phone) -> None:
+    container.settings.options_max_calls = 1
+    drive(container, FakeOptions(breakout(1, 4), flat_history()), at(9, 14), at(11, 0), every=8)
+    over = [x for x in phone.sent if x[0].startswith("🔕 No more alerts")]
+    assert len(over) == 1 and "number of alerts" in over[0][1]
+
+
+def test_nothing_is_said_while_alerts_can_still_come(container: Container, phone: Phone) -> None:
+    container.settings.options_day_loss_limit = 1_000_000
+    drive(container, FakeOptions(breakout(1, -5), flat_history()), at(9, 14), at(9, 50))
+    assert any(x[0].startswith("❌ Stop hit") for x in phone.sent)
+    assert not any(x[0].startswith("🔕") for x in phone.sent)
 
 
 def test_wide_price_gap_is_refused(container: Container, phone: Phone) -> None:

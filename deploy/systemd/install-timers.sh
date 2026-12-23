@@ -55,7 +55,7 @@ EOF
 
 # Self-shutdown when idle (plan v4). Installed but only acts if /opt/stockresearch/.auto-shutdown exists.
 cp "$(dirname "$0")/stockresearch-idle.service" "$(dirname "$0")/stockresearch-idle.timer" "$UNIT_DIR/"
-chmod +x "$(dirname "$0")/../idle-shutdown.sh"
+chmod +x "$(dirname "$0")/../idle-shutdown.sh" "$(dirname "$0")/../backup.sh"  # unpacking an update clears this
 
 # Sensex options watcher: weekdays from 08:55 until the market closes.
 cp "$(dirname "$0")/stockresearch-watch.service" "$(dirname "$0")/stockresearch-watch.timer" "$UNIT_DIR/"

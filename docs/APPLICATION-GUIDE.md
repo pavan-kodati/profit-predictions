@@ -57,6 +57,7 @@ installed on the server on 22 Dec 2026, and the watcher runs there on weekdays.
 6. **Alerts are a selection of those trades.** The last 30 minutes are read as rising, falling, sudden move, between two levels, or
    flat. Only a strategy that suits that market is sent to the phone, and only if you have no open alert, suited strategies do not
    disagree, fewer than 15 alerts were sent, and today's alerts have not lost Rs 3,000. Every other trade says why it stayed silent.
+   When one of the last two limits ends the alerts for the day, one Telegram message says so and gives the reason.
 
 **The AI's second opinion** (`GeminiAdvisor`) says what market it sees and whether it agrees, with a one-line reason. It is shown
 Sensex candles and levels only, never the option, the money or the owner. It cannot stop a trade or change a price; an alert waits at
