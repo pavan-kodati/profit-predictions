@@ -38,36 +38,44 @@ is still open. The other files in `docs/` are the detailed history; this one is 
 ## 0. Changed on 22 Dec 2026: the Sensex options watcher comes first
 
 The app's main job is now to watch the Sensex through the market day, call option trades when a pattern appears, send them to
-Telegram and paper trade them (plan: `docs/PLAN-v6-sensex-options.md`). **The stock side is paused**
+Telegram and paper trade them (plans: `docs/PLAN-v6-sensex-options.md` and `docs/PLAN-v7-wider-exits-and-more-alerts.md`). **The stock side is paused**
 (`STOCK_JOBS_ENABLED=false`): its jobs do nothing and send no email, but its data, pages and code stay. Everything in
 sections 1 to 7 about stocks describes what runs when that setting is `true`. The new version was
 installed on the server on 22 Dec 2026, and the watcher runs there on weekdays.
 
-**How a call is made** (`domain/options.py`, rules version `opt-2`; `services/options_watch.py`)
+**How a call is made** (`domain/options.py`, rules version `opt-3` since 24 Dec 2026; `services/options_watch.py`)
 
 1. The Sensex price is read about every 4 seconds and built into 1-minute and 5-minute candles.
-2. **Five strategies** look for their pattern side by side: 9 EMA pullback (1- and 5-minute candles, the rules of the owner's video),
-   opening range breakout (once each way, in the morning), momentum burst (three strong candles), support and resistance bounce, and
-   failed breakout. Levels are yesterday's high, low and close, the opening range, and today's earlier high and low.
+2. **Six strategies** look for their pattern side by side: 9 EMA pullback (1- and 5-minute candles, the rules of the owner's video),
+   opening range breakout (once each way, in the morning), momentum burst (three strong candles), support and resistance bounce, failed breakout, and **break of yesterday's low** (the first 1-minute close below it between 9:20 and 14:15 buys a put, once a day;
+   it is called at once and needs a full day of candles from the day before). Levels are yesterday's high, low and close, the opening range, and today's earlier high and low.
 3. A trade is made when the price then crosses that candle's high (or low, for a fall) within a few candles.
 4. Option: nearest expiry, premium 150 to 260 and closest to 210, not out-of-the-money unless nothing else fits (then it says so),
-   and at most 2 points between buying and selling price. Lots: as many as Rs 30,000 buys, at most 7.
-5. Each strategy has its own paper money: one open trade at a time, at most 10 a day (skipped calls do not count), none before
+   and at most 2 points between buying and selling price. Lots: as many as Rs 30,000 buys, at most 7 (at most 2 for MAIN).
+5. Each strategy has its own paper money: one open trade at a time, at most 10 a day (moved-fast calls do not count), none before
    9:20 or after 15:10. Everything is closed at 15:15.
-6. **Alerts are a selection of those trades.** The last 30 minutes are read as rising, falling, sudden move, between two levels, or
-   flat. Only a strategy that suits that market is sent to the phone, and only if you have no open alert, suited strategies do not
-   disagree, fewer than 15 alerts were sent, and today's alerts have not lost Rs 3,000. Every other trade says why it stayed silent.
-   When one of the last two limits ends the alerts for the day, one Telegram message says so and gives the reason.
+6. **Every trade is sent to Telegram with a label**, when it opens and when it closes. **MAIN** is the one strategy that made money in the
+   five-year test (break of yesterday's low; the list is `MAIN` in `domain/options.py`). **PRACTICE** is everything else: those five did no
+   better than random entries. `OPTIONS_PRACTICE_MESSAGES=false` silences practice messages. MAIN alerts stop for the day after 15 of
+   them or a Rs 3,000 loss, and one message says so. In the database `alerted` means MAIN since `opt-3`.
+7. **Heads-ups** (`heads_up`): the Sensex comes near or breaks yesterday's high or low (each once a day), or moves 0.25% within 10
+   minutes (at most every 15 minutes). They are news, not trades.
+8. **Exits.** The stop starts 30 points below the paid price for MAIN and 20 for practice. Once the price is that far up, the stop follows
+   that far below the highest price (`stop_now`). There is no target. `option_results.trail` and `.best` hold the distance and the highest price.
 
 **The AI's second opinion** (`GeminiAdvisor`) says what market it sees and whether it agrees, with a one-line reason. It is shown
 Sensex candles and levels only, never the option, the money or the owner. It cannot stop a trade or change a price; an alert waits at
 most 6 seconds for it. Daily progress compares trades it agreed with against the rest. Needs `GEMINI_API_KEY`; the model is
 `OPTIONS_AI_MODEL` (empty means `GEMINI_MODEL`), and calls count towards `GEMINI_DAILY_CALL_BUDGET`.
 
-**How it is scored, so that the record never flatters** The paper price is taken one minute after the alert and is never better than
-the called price. A stop touched inside that minute is a loss. A price that ran away is "skipped" and not scored. If prices were
-missing for more than 3 minutes the trade is "lost" and not scored. Charges come off every result (BSE's option fee rises on
-1 Jan 2027; the code knows the date). Every call is also scored with two other exits (10 up 5 down, 20 up 10 down).
+**How it is scored, so that the record never flatters** The paper price is taken one minute after the call and is never better than
+the called price. A stop touched inside that minute is a loss. A price that ran away (5 points for practice, 30 for MAIN) "moved fast": it is
+followed as if bought at once and scored apart, never in a strategy's result. If prices were missing for more than 3 minutes the trade is
+"lost" and not scored. Charges come off every result (BSE's option fee rises on 1 Jan 2027; the code knows the date). Every call is also
+scored with the other exits (20 and 30 trailing, 10 up 10 down, 20 up 10 down).
+
+**Saved option prices** After the close the watcher saves the day's minute prices of the options within 1,000 points of the day's range
+to `data/backups/option-prices/DATE.json.gz`, which the backup copies to S3. Later tests can use these instead of estimates.
 
 **Prices** come from Upstox (`adapters/upstox.py`): free, with a read-only "Analytics Token" (`UPSTOX_TOKEN`) that lasts a year, needs no
 daily login and no fixed IP. Groww (`adapters/groww.py`, Rs 499 a month) is used only if no Upstox token is set.
@@ -87,7 +95,7 @@ joined. Forgotten password: an admin makes a new link, or run `stockresearch inv
 08:55. The server switches off at the first idle check after 15:45, unless you used the website in the last 30 minutes. On the old
 stock setup these were 07:30 and 20:30.
 
-**Testing on the past** `python scripts/backtest_options.py 2026-01 2026-12` runs the five strategies over real Sensex minutes (free,
+**Testing on the past** `python scripts/backtest_options.py 2026-01 2026-12` runs the strategies over real Sensex minutes (free,
 from January 2022). Option prices are estimated from the index, and time decay is not included.
 
 **Try the pages without a key:** `python scripts/demo_options.py`, then the `sensex-demo` server in `.claude/launch.json`. Its prices
@@ -531,7 +539,7 @@ Set in a `.env` file (copy `.env.example`). On the server the file is `/opt/stoc
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | empty | Telegram: option calls, and stock alerts if those run |
 | `UPSTOX_TOKEN` | empty | Free Sensex prices, read-only, lasts a year |
 | `GROWW_API_KEY` with `GROWW_TOTP_SECRET` or `GROWW_API_SECRET` | empty | Sensex prices. The secret needs a daily approval on Groww's page |
-| `OPTIONS_BUDGET`, `OPTIONS_MAX_LOTS`, `OPTIONS_TARGET_POINTS`, `OPTIONS_STOP_POINTS`, `OPTIONS_TRADES_PER_STRATEGY`, `OPTIONS_MAX_CALLS`, `OPTIONS_DAY_LOSS_LIMIT` | 30000, 7, 10, 10, 10, 15, 3000 | The paper trades; the last two limit alerts only |
+| `OPTIONS_BUDGET`, `OPTIONS_MAX_LOTS`, `OPTIONS_MAIN_LOTS`, `OPTIONS_TRADES_PER_STRATEGY`, `OPTIONS_PRACTICE_MESSAGES`, `OPTIONS_MAX_CALLS`, `OPTIONS_DAY_LOSS_LIMIT` | 30000, 7, 2, 10, true, 15, 3000 | The paper trades; the last two limit MAIN alerts only |
 | `OPTIONS_AI_MODEL` | `gemini-3.8-flash,gemini-3.5-flash-lite` | Gemini models for the second opinion; the next is asked when one is busy |
 | `STOCK_JOBS_ENABLED` | `false` | `true` runs the stock side again |
 
@@ -768,6 +776,7 @@ The runbook records the app as deployed on the AWS server, billing budgets creat
 | 15 Nov | AWS cost plan: weekday schedule, billing alerts, off-server backups; AWS permissions guide; billing budgets created | `docs/PLAN-v4-aws-cost-and-schedule.md`, `docs/AWS-SETUP-GUIDE.md`, `docs/RUNBOOK.md` section 11 |
 | 22 Nov | Plan v4 built and live: S3 backups, roles, weekday start, self-shutdown, SSH closed, Session Manager deploys. Email templates redesigned for readability. This guide written | `docs/RUNBOOK.md` sections 10 to 12 |
 | 22 Dec | Plan v6, steps 1 and 2 built: Sensex options watcher, Telegram calls, new home page. Stock side paused | `docs/PLAN-v6-sensex-options.md`, `docs/mockups/sensex-watcher.html` |
+| 24 Dec | Plan v7: break of yesterday's low as MAIN, trailing stops, every paper trade sent to Telegram, heads-ups, option prices saved | `docs/PLAN-v7-wider-exits-and-more-alerts.md` |
 | 22 Nov | Project put on GitHub. Plan v5: prices corrected for splits and bonus issues, correction notes on affected trades | `docs/PLAN-v5-splits-and-bonus.md` |
 
 | Document | Read it when |

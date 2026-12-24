@@ -5,7 +5,7 @@
 <div id="watch" data-live="{{ 1 if t.live else 0 }}">
 <div class="page-head">
   <div><h1>{{ 'Today' if t.is_today else t.day.strftime('%A %d %B') }}</h1>
-    <p>Five strategies watch the Sensex and trade on paper, side by side. The one that suits the market is sent to your phone.</p></div>
+    <p>Six strategies trade on paper, side by side. MAIN passed a five-year test. PRACTICE ones did not: please do not follow them with real money.</p></div>
   <span class="pill"><span class="dot {{ 'on' if t.live and t.watch.state != 'no-data' }}"></span>{{ t.status }}</span>
 </div>
 
@@ -15,22 +15,22 @@
 {% endif %}
 
 <div class="metrics">
-  <div class="metric"><span class="metric-label">Calls sent to you</span><span class="metric-value {{ tone(t.alerts.net) }}">{{ t.alerts.net|signed_rupees if t.alerts.calls else '₹0' }}</span><span class="metric-sub">{{ t.alerts.right }} of {{ t.alerts.calls }} right, {{ t.alerts_sent }} sent</span></div>
-  <div class="metric"><span class="metric-label">All paper trades</span><span class="metric-value {{ tone(t.score.net) }}">{{ t.score.net|signed_rupees if t.score.calls else '₹0' }}</span><span class="metric-sub">{{ t.score.right }} of {{ t.score.calls }} right, after charges</span></div>
+  <div class="metric"><span class="metric-label">MAIN trades</span><span class="metric-value {{ tone(t.alerts.net) }}">{{ t.alerts.net|signed_rupees if t.alerts.calls else '₹0' }}</span><span class="metric-sub">{{ t.alerts.right }} of {{ t.alerts.calls }} right, {{ t.alerts_sent }} sent</span></div>
+  <div class="metric"><span class="metric-label">All paper trades</span><span class="metric-value {{ tone(t.score.net) }}">{{ t.score.net|signed_rupees if t.score.calls else '₹0' }}</span><span class="metric-sub">{{ t.score.right }} of {{ t.score.calls }} right, after charges{% if t.fast.calls %}. Moved fast, not counted: {{ t.fast.calls }}, {{ t.fast.net|signed_rupees }}{% endif %}</span></div>
   <div class="metric"><span class="metric-label">Market right now</span><span class="metric-value metric-words">{{ t.market or 'n/a' }}</span><span class="metric-sub">{{ 'From the last 30 minutes' if t.market else 'Shown while the market is open' }}</span></div>
   <div class="metric"><span class="metric-label">Sensex</span><span class="metric-value">{{ '{:,.0f}'.format(t.watch.spot) if t.watch and t.watch.spot else 'n/a' }}</span><span class="metric-sub">{{ 'Latest price' if t.live else 'Last price seen' if t.watch and t.watch.spot else 'No prices yet' }}</span></div>
 </div>
 {% if t.live and t.watch.detail %}<p class="muted">{{ t.watch.detail }}</p>{% endif %}
 
 {% if connected %}
-<h2>The five strategies {{ 'today' if t.is_today else 'this day' }}</h2>
+<h2>The strategies {{ 'today' if t.is_today else 'this day' }}</h2>
 <div class="strats">{% for x in t.strategies %}
-  <div class="strat {{ 'suits' if x.suits }}">
-    <div class="strat-top"><h3>{{ x.name }}</h3></div>
+  <div class="strat {{ 'suits' if x.is_main }}">
+    <div class="strat-top"><h3>{{ x.name }}</h3><span class="pill">{{ 'MAIN' if x.is_main else 'Practice' }}</span></div>
     <p class="muted small">{{ x.hint }}</p>
     <div class="strat-num {{ tone(x.score.net) }}">{{ x.score.net|signed_rupees if x.score.calls else '₹0' }}</div>
-    <p class="small">{{ x.score.right }} of {{ x.score.calls }} right. {{ x.made }} of {{ cfg.options_trades_per_strategy }} trades used.</p>
-    {% if x.open %}<a class="pill" href="/options?call={{ x.open.call.id }}">Open: {{ x.open.call.strike|int }} {{ x.open.call.side }}</a>{% elif x.suits %}<span class="pill">Suits the market now</span>{% endif %}
+    <p class="small">{{ x.score.right }} of {{ x.score.calls }} right. {% if x.is_main %}At most one trade a day, {{ cfg.options_main_lots }} lots.{% else %}{{ x.made }} of {{ cfg.options_trades_per_strategy }} trades used.{% endif %}</p>
+    {% if x.open %}<a class="pill" href="/options?call={{ x.open.call.id }}">Open: {{ x.open.call.strike|int }} {{ x.open.call.side }}</a>{% endif %}
   </div>{% endfor %}
 </div>
 {% endif %}
@@ -40,18 +40,20 @@
 <h2>{{ v.strategy }}, {{ c.called_at|clock }}</h2>
 <div class="live">
   <div class="card">
-    <div class="card-head tight"><span class="pill">{{ 'Sent to your phone' if c.alerted else 'Paper only' }}</span>{{ badge(v) }}</div>
+    <div class="card-head tight"><span class="pill">{{ 'MAIN' if c.alerted else 'Practice' }}</span>{{ badge(v) }}</div>
     <p class="what">Buy {{ v.title }}</p>
-    <p class="muted small">{{ 'A call gains when the Sensex rises.' if c.side == 'CALL' else 'A put gains when the Sensex falls.' }} Skip it if above {{ '%.2f'|format(c.skip_above) }}.</p>
+    <p class="muted small">{{ 'A call gains when the Sensex rises.' if c.side == 'CALL' else 'A put gains when the Sensex falls.' }}</p>
     <div class="three">
       <div><span>Buy near</span><b>{{ '%.2f'|format(c.price) }}</b></div>
-      <div><span>Sell at</span><b>{{ '%.2f'|format(v.main.target) }}</b></div>
-      <div><span>Stop at</span><b>{{ '%.2f'|format(v.main.stop) }}</b></div>
+      <div><span>Sell at</span><b>{{ '%.2f'|format(v.main.target) if v.main.target else 'No limit' }}</b></div>
+      <div><span>Stop {{ 'now ' if v.state == 'open' }}at</span><b>{{ '%.2f'|format(v.stop) }}</b></div>
     </div>
+    {% if v.main.trail %}<p class="muted small">Once the price is {{ '%g'|format(v.main.trail) }} points up, the stop follows {{ '%g'|format(v.main.trail) }} below the highest price.</p>{% endif %}
     <p class="small">
       {% if v.state == 'waiting' %}The paper price is taken one minute after the call, and is never better than the called price.
       {% elif v.state == 'skipped' %}The price moved too far within a minute, so it was not bought on paper.
       {% elif v.state == 'open' %}Bought at {{ '%.2f'|format(c.entry_price) }}.{% if v.now_price %} Now {{ '%.2f'|format(v.now_price) }}.{% endif %}
+      {% elif v.state == 'fast' %}The price ran away within a minute. Bought at once at {{ '%.2f'|format(c.entry_price) }}, it would have been sold at {{ '%.2f'|format(v.main.exit_price) }}: <b>{{ v.main.net|signed_rupees }}</b>. Scored apart, because most people would not have been that quick.
       {% elif v.state == 'lost' %}Prices were missing while it was open, so it is not scored.
       {% else %}Bought at {{ '%.2f'|format(c.entry_price) }}, sold at {{ '%.2f'|format(v.main.exit_price) }} after {{ v.minutes }} minute{{ 's' if v.minutes != 1 }}: <b>{{ v.main.net|signed_rupees }}</b> after charges.{% endif %}
     </p>
@@ -81,11 +83,11 @@
 <h2>All trades</h2>
 <p class="muted small">Pick a trade to see what the strategy saw at that moment.</p>
 <div class="table-wrap"><table>
-  <thead><tr><th>Time</th><th>Strategy</th><th>Option</th><th>Phone</th><th>AI</th><th class="num">Bought</th><th class="num">Sold</th><th>Result</th><th class="num">Profit or loss</th></tr></thead>
+  <thead><tr><th>Time</th><th>Strategy</th><th>Option</th><th>Kind</th><th>AI</th><th class="num">Bought</th><th class="num">Sold</th><th>Result</th><th class="num">Profit or loss</th></tr></thead>
   <tbody>{% for x in t.calls %}
     <tr class="{{ 'picked' if x.call.id == c.id }}">
       <td><a href="/options?call={{ x.call.id }}" {{ 'aria-current="true"'|safe if x.call.id == c.id }}>{{ x.call.called_at|clock }}</a></td><td>{{ x.strategy }}</td><td>{{ x.call.strike|int }} {{ x.call.side }}</td>
-      <td>{{ 'Sent' if x.call.alerted else '-' }}</td><td>{{ '-' if x.call.ai_agrees is none else 'Agrees' if x.call.ai_agrees else 'Disagrees' }}</td>
+      <td>{{ 'MAIN' if x.call.alerted else 'Practice' }}</td><td>{{ '-' if x.call.ai_agrees is none else 'Agrees' if x.call.ai_agrees else 'Disagrees' }}</td>
       <td class="num">{{ '%.2f'|format(x.call.entry_price) if x.call.entry_price else '-' }}</td>
       <td class="num">{{ '%.2f'|format(x.main.exit_price) if x.main.exit_price else '-' }}</td>
       <td>{{ badge(x) }}</td>

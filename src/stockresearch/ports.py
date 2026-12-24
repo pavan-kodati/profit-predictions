@@ -152,6 +152,7 @@ class OptionsData(Protocol):
     def quote(self, symbol: str) -> Quote: ...
     def quotes(self, symbols: list[str]) -> dict[str, Quote]: ...  # without those that have no price
     def lot_size(self, symbol: str) -> int: ...
+    def option_minutes(self, expiry: date, low: float, high: float) -> list[dict[str, Any]]: ...  # today, strikes low to high
 
 
 class Advisor(Protocol):

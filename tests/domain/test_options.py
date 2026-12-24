@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ast
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -219,19 +219,65 @@ def test_exits_give_the_worse_price_on_a_stop_and_no_bonus_on_a_target() -> None
     assert o.exit_now(210, 220, 200) is None
 
 
-def test_paper_fill_never_flatters_the_record() -> None:
-    def fill(ask: float, lowest: float) -> float | None:
-        return o.paper_fill(210, ask, ask - 0.5, lowest, skip_above=213, target=220, stop=200)
+def test_a_trailing_stop_only_moves_up() -> None:
+    assert o.stop_now(200, 229, 170, 30) == 170  # not 30 up yet
+    assert o.stop_now(200, 230, 170, 30) == 200
+    assert o.stop_now(200, 260, 170, 30) == 230
+    assert o.stop_now(200, 260, 170, 0) == 170  # a fixed stop never moves
+    assert o.exit_now(300, 0, 170) is None  # no target
 
-    assert fill(211, 209) == 211
-    assert fill(203, 202) == 210  # fell: the called price is used, not the cheaper one
-    assert fill(214, 209) is None  # ran away
-    assert fill(214, 199) == 210  # touched the stop first: that is a loss, not a skip
+
+def test_paper_fill_never_flatters_the_record() -> None:
+    def fill(ask: float, lowest: float) -> tuple[str, float, bool]:
+        return o.paper_fill(210, ask, lowest, skip_above=215, stop=190)
+
+    assert fill(211, 209) == ("bought", 211, False)
+    assert fill(203, 202) == ("bought", 210, False)  # fell: the called price is used, not the cheaper one
+    assert fill(216, 209) == ("fast", 210, True)  # ran away: followed, but scored apart
+    assert fill(216, 189) == ("bought", 210, True)  # touched the stop first: that is a loss, not a fast winner
+
+
+def full_day(day: date, level: float) -> list[o.Candle]:
+    start = datetime.combine(day, o.OPEN)
+    return [o.Candle(start + timedelta(minutes=i), level, level + 10, level - 10, level) for i in range(375)]
+
+
+def closes(day: date, *values: float) -> list[o.Candle]:
+    start = datetime.combine(day, o.OPEN)
+    return [o.Candle(start + timedelta(minutes=i), v, v + 5, v - 5, v) for i, v in enumerate(values)]
+
+
+def test_break_of_yesterdays_low_fires_once_on_the_first_close() -> None:
+    day, yesterday = date(2026, 12, 23), full_day(date(2026, 12, 22), 80000)
+    s = o.low_break_setup([*yesterday, *closes(day, *[80000] * 8, 79980)], day)
+    assert s and s.strategy == "lowbreak" and not s.up and s.trigger == 79990 and s.crossed(79985) and not s.crossed(79995)
+    assert o.low_break_setup([*yesterday, *closes(day, *[80000] * 8, 79980, 79970)], day) is None  # already broken
+    assert o.low_break_setup([*yesterday, *closes(day, 79980)], day) is None  # not in the first five minutes
+    assert o.low_break_setup([*yesterday, *closes(day, *[79980] * 6)], day)  # opened below: fires at 9:20
+    assert o.low_break_setup([*yesterday[-60:], *closes(day, *[80000] * 8, 79980)], day) is None  # yesterday's low not known
+    late = [*yesterday, *closes(day, *[80000] * 300, 79980)]
+    assert late[-1].at.time() == time(14, 15) and o.low_break_setup(late, day) is None
+
+
+def test_heads_ups_are_said_once() -> None:
+    day, yesterday = date(2026, 12, 23), full_day(date(2026, 12, 22), 80000)
+
+    def said(*values: float) -> list[str]:
+        return [x[0] for x in o.heads_up([*yesterday, *closes(day, *values)], day)]
+
+    assert said(80200, 80200) == [] == said(80200)
+    assert said(80400, 80400) == []  # above since the open: nothing new
+    assert said(79800, 79800, 80000)[0].startswith("Sensex is close to yesterday's high")
+    assert said(79800, 79800, 80000, 80005) == []
+    assert "Sensex broke yesterday's high" in said(79800, 79800, 80000, 80020)
+    jump = [80200] * 11
+    assert said(*jump, 80390) == [] and said(*jump, 80410) == ["Big move up: 210 points in 10 minutes"]
+    assert said(*jump, 80410, 80420) == []  # quiet for the next 15 minutes
 
 
 def test_plans_and_break_even() -> None:
-    assert [p.name for p in o.exit_plans(10, 10)] == ["10 up, 10 down", "10 up, 5 down", "20 up, 10 down"]
-    assert o.exit_plans(15, 10)[0].name == "15 up, 10 down" and len(o.exit_plans(15, 10)) == 4
+    assert [p.name for p in o.exit_plans("ema9")] == ["20 trailing stop", "30 trailing stop", "10 up, 10 down", "20 up, 10 down"]
+    assert o.exit_plans("lowbreak")[0].name == "30 trailing stop" and o.skip_room("lowbreak") == 30 and o.skip_room("orb") == 5
     assert o.break_even_rate(1275, 1525) == pytest.approx(0.545, abs=0.001)
     assert o.break_even_rate(0, 100) is None
 

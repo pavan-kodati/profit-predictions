@@ -6,19 +6,19 @@
 {% if not p.total.calls %}
 <div class="card empty">{{ icon("target") }}<h3>No finished trades yet</h3><p>Every paper trade is recorded here once its target or stop is hit.</p></div>
 {% else %}
-{% set best = p.strategies[0] %}{% set main = p.plans[0] %}
+{% set best = p.strategies[0] %}{% set used = p.plans[0] %}
 <div class="metrics">
   <div class="metric"><span class="metric-label">Leading strategy</span><span class="metric-value metric-words">{{ best.name if best.score.net > 0 else 'None in profit' }}</span><span class="metric-sub">{{ best.score.net|signed_rupees }}, {{ best.score.right }} of {{ best.score.calls }} right</span></div>
-  <div class="metric"><span class="metric-label">Calls sent to you</span><span class="metric-value {{ tone(p.alerts.net) }}">{{ p.alerts.net|signed_rupees if p.alerts.calls else '₹0' }}</span><span class="metric-sub">{{ p.alerts.right }} of {{ p.alerts.calls }} right</span></div>
-  <div class="metric"><span class="metric-label">All paper trades</span><span class="metric-value {{ tone(p.total.net) }}">{{ p.total.net|signed_rupees }}</span><span class="metric-sub">{{ p.total.right }} of {{ p.total.calls }} right</span></div>
-  <div class="metric"><span class="metric-label">Needed to break even</span><span class="metric-value">{{ '%.1f'|format(main[3]) if main[3] is not none else 'n/a' }}</span><span class="metric-sub">Right out of 10. So far: {{ '%.1f'|format(p.total.of_ten) }}</span></div>
+  <div class="metric"><span class="metric-label">MAIN strategy</span><span class="metric-value {{ tone(p.main.net) }}">{{ p.main.net|signed_rupees if p.main.calls else '₹0' }}</span><span class="metric-sub">{{ p.main.right }} of {{ p.main.calls }} right</span></div>
+  <div class="metric"><span class="metric-label">All paper trades</span><span class="metric-value {{ tone(p.total.net) }}">{{ p.total.net|signed_rupees }}</span><span class="metric-sub">{{ p.total.right }} of {{ p.total.calls }} right{% if p.fast.calls %}. Moved fast, not counted: {{ p.fast.calls }}, {{ p.fast.net|signed_rupees }}{% endif %}</span></div>
+  <div class="metric"><span class="metric-label">Needed to break even</span><span class="metric-value">{{ '%.1f'|format(used[3]) if used[3] is not none else 'n/a' }}</span><span class="metric-sub">Right out of 10, practice.{% if used[2].calls %} So far: {{ '%.1f'|format(used[2].of_ten) }}{% endif %}</span></div>
 </div>
 
 <div class="card"><div class="card-head"><h3>Running profit or loss of each strategy</h3></div>
   <div class="chart" data-chart="race" data-json="{{ p.chart }}"></div><div class="legend" data-race-legend></div></div>
 
-<h2>The five strategies, best first</h2>
-<p class="muted small">Judge a strategy after about 100 trades. Before that, luck can explain a good or a bad result.</p>
+<h2>The strategies, best first</h2>
+<p class="muted small">Judge a strategy after about 100 trades. Before that, luck can explain a good or a bad result. Exits changed on 24 Dec 2026: before, 10 points up or down; now a stop that follows the price. MAIN (Break of yesterday's low) trades fewer lots.</p>
 <div class="table-wrap"><table><thead><tr><th>Strategy</th><th class="num">Trades</th><th class="num">Right out of 10</th><th class="num">Days in profit</th><th class="num">Profit or loss</th><th>Enough trades to judge?</th></tr></thead>
 <tbody>{% for x in p.strategies %}<tr><td>{{ x.name }}</td><td class="num">{{ x.score.calls }}</td><td class="num">{{ ten(x.score) }}</td><td class="num">{{ x.days_up }}</td>{{ money(x.score) }}
 <td>{{ 'Yes' if x.score.calls >= 100 else (100 - x.score.calls) ~ ' more' }}</td></tr>{% endfor %}</tbody></table></div>
@@ -38,7 +38,7 @@
 <tbody>{% for name, x in p.ai %}<tr><td>{{ name }}</td><td class="num">{{ x.calls }}</td><td class="num">{{ ten(x) }}</td><td class="num {{ tone(x.net) }}">{{ (x.net / x.calls)|signed_rupees if x.calls else '-' }}</td>{{ money(x) }}</tr>{% endfor %}</tbody></table></div>
 
 <h2>Which target and stop works</h2>
-<p class="muted small">The same trades, scored with different exits.</p>
+<p class="muted small">The same practice trades since 24 Dec 2026, scored with different exits.</p>
 <div class="table-wrap"><table><thead><tr><th>Points</th><th class="num">Trades</th><th class="num">Right out of 10</th><th class="num">Needed to break even</th><th class="num">Profit or loss</th></tr></thead>
 <tbody>{% for name, used, x, need in p.plans %}<tr><td>{{ name }}{{ ' (in use)' if used }}</td><td class="num">{{ x.calls }}</td><td class="num">{{ ten(x) }}</td><td class="num">{{ '%.1f'|format(need) if need is not none else '-' }}</td>{{ money(x) }}</tr>{% endfor %}</tbody></table></div>
 {% endif %}

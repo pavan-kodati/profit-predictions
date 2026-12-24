@@ -235,7 +235,7 @@ def watch(request: Request, user: Viewer, day: date | None = None, call: int | N
 def watch_progress(request: Request, user: Viewer) -> HTMLResponse:
     c = container(request)
     with session_scope(c.sessions) as s:
-        p = options_report.progress(s, c.settings)
+        p = options_report.progress(s)
         return render(request, "watch_progress.html", p=p)
 
 

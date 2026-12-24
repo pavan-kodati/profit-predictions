@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import math
 from datetime import datetime, time, timedelta
@@ -21,7 +22,7 @@ from stockresearch.domain.options import Opinion, Quote, Setup
 from stockresearch.services import options_report, options_watch, repo
 from stockresearch.services.options_watch import AlreadyWatching, Watcher, main_result
 from stockresearch.web.app import create_app
-from tests.fake_options import BASE, DAY, FakeOptions, flat_history
+from tests.fake_options import BASE, DAY, FakeOptions, flat_history, full_day_history
 
 
 class Phone:
@@ -54,6 +55,11 @@ def breakout(sign: int, after: float):
     return path
 
 
+def turning(path, when: datetime, drift: float):
+    """`path` until `when`, then a steady `drift` per minute."""
+    return lambda now: path(min(now, when)) + max(0.0, (now - when).total_seconds() / 60) * drift
+
+
 def drive(c: Container, data: FakeOptions, start: datetime, end: datetime, w: Watcher | None = None, every: int = 4) -> Watcher:
     w = w or Watcher(c, data, submit=lambda fn: fn())
     now = start
@@ -78,15 +84,20 @@ def calls(c: Container) -> list[m.OptionCall]:
 
 
 def test_a_winning_call_from_pattern_to_result(container: Container, phone: Phone) -> None:
-    drive(container, FakeOptions(breakout(1, 4), flat_history()), at(9, 14), at(9, 55))
+    path = breakout(1, 4)  # up for 30 minutes, then back down
+    data = FakeOptions(turning(path, at(10, 2), -12), flat_history())
+    drive(container, data, at(9, 14), at(10, 15))
     call = calls(container)[0]
     assert call.side == "CALL" and call.status == "bought" and call.lots == 7 and len(call.why) == 3
     assert call.entry_at and call.entry_at - call.called_at >= timedelta(seconds=60)  # not the price at the alert
     r = main_result(call)
-    assert r.reason == "target" and r.exit_price == r.target and r.net is not None and call.entry_price is not None
-    assert r.net < (r.target - call.entry_price) * 140  # charges taken off
-    subjects = [x[0] for x in phone.sent]
-    assert subjects[0].startswith("🟢 BUY Sensex") and subjects[1].startswith("✅ Target hit")
+    assert r.reason == "trail" and r.best and r.exit_price and r.net is not None and call.entry_price is not None
+    assert r.best - 22 < r.exit_price <= r.best - 20 and r.exit_price > call.entry_price + 25  # let the winner run past 10 points
+    assert 0 < r.net < (r.exit_price - call.entry_price) * 140  # charges taken off
+    old = next(x for x in call.results if x.plan == "10 up, 10 down")
+    assert old.reason == "target" and old.net and old.net < r.net
+    assert phone.sent[0][0].startswith("📝 PRACTICE: buy Sensex") and "Not proven" in phone.sent[0][1]
+    assert any(x[0].startswith("PRACTICE ✅ Moving stop hit") for x in phone.sent)
     assert container.notifiers[1].sent == []  # type: ignore[attr-defined]  # never by email
 
 
@@ -96,26 +107,34 @@ def test_a_falling_market_calls_a_put(container: Container, phone: Phone) -> Non
 
 
 def test_a_losing_call_hits_the_stop(container: Container, phone: Phone) -> None:
-    drive(container, FakeOptions(breakout(1, -5), flat_history()), at(9, 14), at(9, 50))
+    drive(container, FakeOptions(breakout(1, -5), flat_history()), at(9, 14), at(9, 58))
     call = calls(container)[0]
     r = main_result(call)
     assert r.reason == "stop" and r.net is not None and r.net < 0 and r.exit_price is not None and r.exit_price <= r.stop
-    tight = next(x for x in call.results if x.plan == "10 up, 5 down")
+    tight = next(x for x in call.results if x.plan == "10 up, 10 down")
     assert tight.exit_at and r.exit_at and tight.exit_at < r.exit_at
 
 
 def test_a_stop_within_the_first_minute_is_a_loss(container: Container, phone: Phone) -> None:
-    drive(container, FakeOptions(breakout(1, -40), flat_history()), at(9, 14), at(9, 36))
+    drive(container, FakeOptions(breakout(1, -80), flat_history()), at(9, 14), at(9, 36))
     call = calls(container)[0]
     r = main_result(call)
-    assert call.entry_price == call.price and r.reason == "stop" and r.net is not None and r.net < -1400
+    assert call.entry_price == call.price and r.reason == "stop" and r.net is not None and r.net < -2800
+    assert r.exit_at and r.exit_at - call.called_at < timedelta(seconds=60)  # when it touched the stop, not a minute later
 
 
-def test_skipped_when_the_price_runs_away(container: Container, phone: Phone) -> None:
-    drive(container, FakeOptions(breakout(1, 40), flat_history()), at(9, 14), at(9, 36))
+def test_a_fast_winner_is_scored_apart(container: Container, phone: Phone) -> None:
+    path = breakout(1, 40)
+    data = FakeOptions(turning(path, at(9, 40), -60), flat_history())
+    drive(container, data, at(9, 14), at(9, 43))
     call = calls(container)[0]
-    assert call.status == "skipped" and call.entry_price is None
-    assert any(x[0].startswith("⏭ Skip") for x in phone.sent)
+    r = main_result(call)
+    assert call.status == "fast" and call.entry_price == call.price and r.reason == "trail" and r.net and r.net > 0
+    assert any(x[0].startswith("PRACTICE ⚡ moved fast") and "Buying now costs" in x[1] for x in phone.sent)
+    with session_scope(container.sessions) as s:
+        t, p = options_report.today(s, at(9, 43)), options_report.progress(s)
+        assert t.fast.calls == p.fast.calls >= 1 and call.id not in [v.call.id for v in t.calls if v.state in ("win", "loss")]
+        assert p.total.net == t.score.net == sum(options_watch.nets(s, DAY))  # the fast winner is in neither
 
 
 def test_flat_market_sends_no_alerts_and_one_summary(container: Container, phone: Phone) -> None:
@@ -123,7 +142,9 @@ def test_flat_market_sends_no_alerts_and_one_summary(container: Container, phone
     w = drive(container, data, at(9, 14), at(15, 31), every=20)
     w.step(at(15, 31, 30))
     assert not [x for x in calls(container) if x.alerted]
-    assert len(phone.sent) == 1 and "day finished" in phone.sent[0][0]
+    assert sum("day finished" in x[0] for x in phone.sent) == 1 and not any(x[0].startswith("🟢") for x in phone.sent)
+    saved = container.settings.data_dir / "backups" / "option-prices" / f"{DAY}.json.gz"
+    assert json.loads(gzip.decompress(saved.read_bytes()))["options"][0]["strike"] == 78000
 
 
 def test_open_trade_is_closed_before_the_market_ends(container: Container, phone: Phone) -> None:
@@ -140,8 +161,11 @@ def test_restart_carries_on_with_the_open_trade(container: Container, phone: Pho
     assert main_result(calls(container)[0]).reason is None
     with pytest.raises(AlreadyWatching):
         Watcher(container, data).start(at(9, 38, 10))
+    before = main_result(calls(container)[0]).best
     drive(container, data, at(9, 39, 30), at(10, 20))
-    assert len(calls(container)) == 1 and main_result(calls(container)[0]).reason == "target"
+    after = main_result(calls(container)[0])
+    assert len(calls(container)) == 1 and before and after.best and after.best > before + 15  # the highest price is remembered
+    assert next(x for x in calls(container)[0].results if x.plan == "10 up, 10 down").reason == "target"
 
 
 def test_missing_prices_are_never_scored(container: Container, phone: Phone) -> None:
@@ -154,33 +178,34 @@ def test_missing_prices_are_never_scored(container: Container, phone: Phone) -> 
     r = main_result(calls(container)[0])
     assert r.reason == "lost" and r.net is None
     subjects = [x[0] for x in phone.sent]
-    assert sum(x.startswith("⚠ No prices") for x in subjects) == 1 and any(x.startswith("⚠ Lost track") for x in subjects)
+    assert sum(x.startswith("⚠ No prices") for x in subjects) == 1
+    assert any(x.startswith("PRACTICE ⚠ Lost track") for x in subjects)
 
 
-def test_loss_limit_stops_alerts_but_not_paper_trades(container: Container, phone: Phone) -> None:
-    container.settings.options_day_loss_limit = 1000
-    drive(container, FakeOptions(breakout(1, -5), flat_history()), at(9, 14), at(11, 0), every=8)
-    made = calls(container)
-    assert sum(x.alerted for x in made) == 1 and len(made) > 1
-    assert any("loss limit" in x.note for x in made if not x.alerted)
-    assert sum(x[0].startswith("🟢 BUY") for x in phone.sent) == 1
-    over = [i for i, x in enumerate(phone.sent) if x[0].startswith("🔕 No more alerts")]
-    assert len(over) == 1 and "loss limit" in phone.sent[over[0]][1]  # said once, right after the trade that caused it
-    assert phone.sent[over[0] - 1][0].startswith("❌ Stop hit")
+def test_break_of_yesterdays_low_is_the_main_call_once_a_day(container: Container, phone: Phone) -> None:
+    drive(container, FakeOptions(breakout(-1, 3), full_day_history()), at(9, 14), at(11, 0), every=8)
+    main = [x for x in calls(container) if x.alerted]
+    assert [(x.strategy, x.side, x.lots) for x in main] == [("lowbreak", "PUT", 2)]
+    assert main_result(main[0]).trail == 30 and all(not x.alerted for x in calls(container) if x.strategy != "lowbreak")
+    sent = [x for x in phone.sent if x[0].startswith("🟢 MAIN: buy")]
+    assert len(sent) == 1 and "Yesterday the Sensex never went below 77,990" in sent[0][1]
+    assert sum("broke yesterday's low" in x[0] for x in phone.sent) == 1
 
 
-def test_reaching_the_number_of_alerts_is_said_once(container: Container, phone: Phone) -> None:
-    container.settings.options_max_calls = 1
-    drive(container, FakeOptions(breakout(1, 4), flat_history()), at(9, 14), at(11, 0), every=8)
-    over = [x for x in phone.sent if x[0].startswith("🔕 No more alerts")]
-    assert len(over) == 1 and "number of alerts" in over[0][1]
+def test_loss_limit_ends_main_alerts_and_is_said_once(container: Container, phone: Phone) -> None:
+    container.settings.options_day_loss_limit = 500
+    path = breakout(-1, 0)  # falls through the low, then climbs back until the stop is hit
+    data = FakeOptions(lambda now: path(now) + max(0.0, (now - at(9, 38)).total_seconds() / 60) * 10, full_day_history())
+    drive(container, data, at(9, 14), at(10, 30), every=8)
+    over = [x for x in phone.sent if x[0].startswith("🔕 No more MAIN alerts")]
+    assert len(over) == 1 and "loss limit" in over[0][1]
+    assert any(x[0].startswith("MAIN ❌ Stop hit") for x in phone.sent)
 
 
-def test_nothing_is_said_while_alerts_can_still_come(container: Container, phone: Phone) -> None:
-    container.settings.options_day_loss_limit = 1_000_000
-    drive(container, FakeOptions(breakout(1, -5), flat_history()), at(9, 14), at(9, 50))
-    assert any(x[0].startswith("❌ Stop hit") for x in phone.sent)
-    assert not any(x[0].startswith("🔕") for x in phone.sent)
+def test_practice_messages_can_be_switched_off(container: Container, phone: Phone) -> None:
+    container.settings.options_practice_messages = False
+    drive(container, FakeOptions(breakout(1, -5), flat_history()), at(9, 14), at(9, 58))
+    assert calls(container) and not any("PRACTICE" in x[0] for x in phone.sent)
 
 
 def test_wide_price_gap_is_refused(container: Container, phone: Phone) -> None:
@@ -202,13 +227,20 @@ def test_pages_show_the_call_and_the_score(container: Container, phone: Phone, m
     data = FakeOptions(breakout(1, 4), flat_history())
     container.options = data
     drive(container, data, at(9, 14), at(9, 55))
+    with session_scope(container.sessions) as s:  # one finished trade, so that every part of the pages is shown
+        call = calls(container)[0]
+        same = {c.name: getattr(call, c.name) for c in m.OptionCall.__table__.columns if c.name != "id"}
+        s.add(m.OptionCall(**same, results=[m.OptionResult(
+            plan=main_result(call).plan, is_main=True, target=0, stop=190, trail=20, best=240, exit_price=219.5,
+            exit_at=at(9, 50), reason="trail", net=1200)]))
     monkeypatch.setattr(repo, "now_ist", lambda: at(9, 55, 10))
     web = TestClient(create_app(container), base_url="http://testserver")
     assert web.get("/options", follow_redirects=False).status_code == 303
     web.post("/login", data={"username": "pavan", "password": "correct-horse-battery"})
     page = web.get("/").text
-    assert "Why I called it" in page and "Target hit" in page and 'data-live="1"' in page and "Stocks (paused)" in page
-    assert web.get("/options/progress").text.count("10 up, 10 down (in use)") == 1
+    assert "Why I called it" in page and "Open now" in page and "Practice" in page
+    assert 'data-live="1"' in page and "Stocks (paused)" in page
+    assert web.get("/options/progress").status_code == 200
     assert web.get("/picks").status_code == 200
     assert web.get("/options?day=2026-12-01").status_code == 200
     with session_scope(container.sessions) as s:
@@ -217,9 +249,9 @@ def test_pages_show_the_call_and_the_score(container: Container, phone: Phone, m
         chart = json.loads(t.sensex_chart)
         call = calls(container)[0]
         assert chart["candles"][chart["marks"][2]][0] == f"{call.called_at:%H:%M}"
-        p = options_report.progress(s, container.settings)
+        p = options_report.progress(s)
         assert p.total.calls >= 1 and p.total.net == pytest.approx(sum(x.score.net for x in p.strategies))
-        assert p.total.calls == sum(x.calls for _, x in p.ai) and len(p.strategies) == 5
+        assert p.total.calls == sum(x.calls for _, x in p.ai) and len(p.strategies) == 6
 
 
 def test_pages_before_the_first_day(container: Container) -> None:
@@ -244,19 +276,20 @@ class FakeAdvisor:
 
 def test_ai_opinion_is_saved_and_sent_but_changes_nothing(container: Container, phone: Phone) -> None:
     ai = container.advisor = FakeAdvisor()
-    drive(container, FakeOptions(breakout(1, 4), flat_history()), at(9, 14), at(9, 40))
-    call = calls(container)[0]
+    drive(container, FakeOptions(breakout(-1, 4), full_day_history()), at(9, 14), at(9, 40))
+    call = next(x for x in calls(container) if x.strategy == "lowbreak")
     assert call.ai_agrees is False and call.ai_market == "flat" and call.ai_model == "test-model"
     assert call.alerted and call.status == "bought"  # it disagreed, and the trade still went ahead
-    assert "AI DISAGREES: The move looks tired." in phone.sent[0][1]
+    assert "AI DISAGREES: The move looks tired." in next(x[1] for x in phone.sent if x[0].startswith("🟢 MAIN"))
     sent = json.dumps(ai.seen[0])
     assert "sensex_now" in sent and not [x for x in (call.symbol, "lots", "pavan", "30000") if x in sent]
 
 
 def test_a_failing_or_used_up_ai_never_stops_an_alert(container: Container, phone: Phone) -> None:
     ai = container.advisor = FakeAdvisor(error=True)
-    drive(container, FakeOptions(breakout(1, 4), flat_history()), at(9, 14), at(9, 36))
-    assert calls(container)[0].ai_agrees is None and phone.sent[0][0].startswith("🟢 BUY") and "AI" not in phone.sent[0][1]
+    drive(container, FakeOptions(breakout(-1, 4), full_day_history()), at(9, 14), at(9, 36))
+    sent = next(x for x in phone.sent if x[0].startswith("🟢 MAIN"))
+    assert calls(container)[0].ai_agrees is None and "AI" not in sent[1]
     asked, container.settings.gemini_daily_call_budget = len(ai.seen), 0
     options_watch.Watcher(container, FakeOptions(lambda now: BASE), submit=lambda fn: fn())._ask_ai(1, {})
     assert len(ai.seen) == asked
@@ -300,19 +333,13 @@ def ready(container: Container, monkeypatch: pytest.MonkeyPatch, market: str, *m
     return w
 
 
-def test_strategies_trade_side_by_side_and_only_the_suited_one_alerts(
+def test_only_the_tested_strategy_is_sent_as_main(
         container: Container, phone: Phone, monkeypatch: pytest.MonkeyPatch) -> None:
-    ready(container, monkeypatch, "up", ("burst", True), ("ema9", True), ("failed", False))
+    ready(container, monkeypatch, "up", ("burst", True), ("lowbreak", False), ("failed", False))
     got = {x.strategy: x for x in calls(container)}
-    assert set(got) == {"burst", "ema9", "failed"}
-    assert [k for k, x in got.items() if x.alerted] == ["ema9"]  # the unsuited PUT did not block it
-    assert "does not suit" in got["burst"].note and len(phone.sent) == 1
-
-
-def test_no_alert_when_suited_strategies_disagree(container: Container, phone: Phone, monkeypatch: pytest.MonkeyPatch) -> None:
-    ready(container, monkeypatch, "between", ("bounce", True), ("failed", False))
-    assert len(calls(container)) == 2 and phone.sent == []
-    assert all("disagree" in x.note for x in calls(container))
+    assert set(got) == {"burst", "lowbreak", "failed"} and [k for k, x in got.items() if x.alerted] == ["lowbreak"]
+    assert "no better than chance" in got["burst"].note and not got["lowbreak"].note
+    assert sorted(x[0].split(":")[0] for x in phone.sent) == ["📝 PRACTICE", "📝 PRACTICE", "🟢 MAIN"]
 
 
 def test_each_strategy_stops_at_its_own_daily_limit(

@@ -1,4 +1,4 @@
-"""Rules for the Sensex options watcher (plan v6). Pure code: no network, no database, no clock.
+"""Rules for the Sensex options watcher (plans v6 and v7). Pure code: no network, no database, no clock.
 
 Patterns are read from Sensex candles. A pattern first gives a `Setup`; the call is made only when the price then crosses
 the setup's trigger. Prices, sizes, charges and results are all computed here, never by the AI.
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import pairwise
 
-RULES_VERSION = "opt-2"
+RULES_VERSION = "opt-3"
 
 OPEN, CLOSE = time(9, 15), time(15, 30)
 FIRST_CALL, LAST_CALL = time(9, 20), time(15, 10)  # no calls in the first 5 or last 20 minutes
@@ -19,20 +19,25 @@ RANGE_END, RANGE_LAST = time(9, 30), time(11, 0)  # opening range: first 15 minu
 
 EMA_LENGTH = 9
 FILL_DELAY = timedelta(seconds=60)  # the paper price is taken one minute after the alert
-SKIP_POINTS = 3.0  # do not buy if the price has already run this far
 MAX_SPREAD = 2.0  # widest acceptable gap between buying and selling price, in points
 PREMIUM_AIM, PREMIUM_LOW, PREMIUM_HIGH = 210.0, 150.0, 260.0
 OTM_TOLERANCE = 50.0  # half a strike step: the nearest strike still counts as at-the-money
 
-# Each strategy trades its own paper money, whatever the market looks like, so all five can be compared fairly.
+LOW_FROM, LOW_LAST = time(9, 20), time(14, 15)  # the break of yesterday's low counts between these times
+
+# Each strategy trades its own paper money, whatever the market looks like, so all can be compared fairly.
 STRATEGIES = {
+    "lowbreak": "Break of yesterday's low",
     "ema9": "9 EMA pullback",
     "orb": "Opening range breakout",
     "burst": "Momentum burst",
     "bounce": "Support and resistance bounce",
     "failed": "Failed breakout",
 }
+# Strategies that made money in the five-year test (plan v7). Their calls are sent as MAIN; all others are PRACTICE.
+MAIN = ("lowbreak",)
 STRATEGY_HINT = {
+    "lowbreak": "The Sensex closes a minute below yesterday's low for the first time today. Buys a put, once a day.",
     "ema9": "The market is moving one way, dips to its average line, and carries on.",
     "orb": "The price leaves the range of its first 15 minutes.",
     "burst": "Three strong candles in a row in one direction.",
@@ -40,7 +45,7 @@ STRATEGY_HINT = {
     "failed": "The price breaks a level, then falls straight back.",
 }
 
-# What kind of market it is right now, and which strategies suit it. Only suited calls are sent as alerts.
+# What kind of market it is right now, and which strategies suit it. Shown and scored, but it does not decide any trade.
 MARKETS = {
     "up": "Rising steadily",
     "down": "Falling steadily",
@@ -114,21 +119,29 @@ class Setup:
 
 @dataclass(frozen=True)
 class ExitPlan:
-    target: float  # points above the called price
+    target: float  # points above the called price; 0 = no target
     stop: float  # points below it
+    trail: float = 0.0  # once the price is this far up, the stop stays this far below the highest price seen; 0 = never moves
 
     @property
     def name(self) -> str:
-        return f"{self.target:g} up, {self.stop:g} down"
+        return f"{self.stop:g} trailing stop" if self.trail else f"{self.target:g} up, {self.stop:g} down"
 
 
-COMPARED = (ExitPlan(10, 10), ExitPlan(10, 5), ExitPlan(20, 10))
+MAIN_EXIT, PRACTICE_EXIT = ExitPlan(0, 30, 30), ExitPlan(0, 20, 20)
+COMPARED = (PRACTICE_EXIT, MAIN_EXIT, ExitPlan(10, 10), ExitPlan(20, 10))
 
 
-def exit_plans(target: float, stop: float) -> list[ExitPlan]:
-    """The plan in use first, then the others it is compared with."""
-    main = ExitPlan(target, stop)
-    return [main, *(p for p in COMPARED if p != main)]
+def exit_plans(strategy: str) -> list[ExitPlan]:
+    """The plan in use for this strategy first, then the others it is compared with."""
+    used = MAIN_EXIT if strategy in MAIN else PRACTICE_EXIT
+    return [used, *(p for p in COMPARED if p != used)]
+
+
+def skip_room(strategy: str) -> float:
+    """How many points the price may run in the first minute and still be bought. The tested strategy is bought even late."""
+    plan = exit_plans(strategy)[0]
+    return plan.stop if strategy in MAIN else plan.stop / 4
 
 
 # ---------------------------------------------------------------- candles
@@ -346,6 +359,63 @@ def failed_setup(candles: list[Candle], levels: list[Level]) -> Setup | None:
     return None
 
 
+def low_break_setup(candles: list[Candle], day: date) -> Setup | None:
+    """The first 1-minute close of the day below yesterday's low. Needs all of yesterday, or its low is not known."""
+    today = [c for c in candles if c.at.date() == day]
+    before = [c for c in candles if c.at.date() < day]
+    yesterday = [c for c in before if c.at.date() == before[-1].at.date()] if before else []
+    if len(yesterday) < 300 or not today:
+        return None
+    low, last = min(c.low for c in yesterday), today[-1]
+    counted = [c for c in today if c.at.time() >= LOW_FROM]
+    if not counted or last.at.time() >= LOW_LAST or last.close >= low or any(c.close < low for c in counted[:-1]):
+        return None
+    why = (f"Yesterday the Sensex never went below {low:,.0f}.",
+           f"A 1-minute candle has now closed below it, at {last.close:,.0f}, for the first time today.")
+    return Setup("lowbreak", False, low, low + 2 * average_range(candles[:-1]), last.at + timedelta(minutes=4), 1, why,
+                 (last.at, last.at))
+
+
+# ---------------------------------------------------------------- heads-ups: things worth knowing, not trades
+
+NEAR = 0.001  # this close to yesterday's high or low, as a share of the price (about 80 points)
+BIG_MOVE, BIG_MINUTES, BIG_QUIET = 0.0025, 10, 15  # a move this large in 10 minutes, at most one message in 15
+
+
+def heads_up(candles: list[Candle], day: date) -> list[tuple[str, str]]:
+    """(headline, detail) for what the newest 1-minute candle brought. Read from candles only, so a restart repeats nothing."""
+    today = [c for c in candles if c.at.date() == day]
+    before = [c for c in candles if c.at.date() < day]
+    if len(today) < 2:
+        return []
+    out: list[tuple[str, str]] = []
+    last, earlier = today[-1], today[:-1]
+    yesterday = [c for c in before if c.at.date() == before[-1].at.date()] if before else []
+    if len(yesterday) >= 300:
+        for up, level, name in ((True, max(c.high for c in yesterday), "yesterday's high"),
+                                (False, min(c.low for c in yesterday), "yesterday's low")):
+            def beyond(c: Candle, u: bool = up, p: float = level) -> bool:
+                return c.close > p if u else c.close < p
+
+            def near(c: Candle, u: bool = up, p: float = level) -> bool:
+                return c.high >= p * (1 - NEAR) if u else c.low <= p * (1 + NEAR)
+
+            was = f"{name.capitalize()} was {level:,.0f}."
+            if beyond(last) and not any(beyond(c) for c in earlier):
+                out.append((f"Sensex broke {name}", f"It closed a minute at {last.close:,.0f}. {was}"))
+            elif near(last) and not any(near(c) for c in earlier):
+                out.append((f"Sensex is close to {name}", f"It is at {last.close:,.0f}. {was}"))
+    told: datetime | None = None
+    for old, new in zip(today, today[BIG_MINUTES:], strict=False):
+        if abs(new.close / old.close - 1) >= BIG_MOVE and (told is None or new.at - told >= timedelta(minutes=BIG_QUIET)):
+            told = new.at
+            if new is last:
+                move = new.close - old.close
+                out.append((f"Big move {'up' if move > 0 else 'down'}: {abs(move):,.0f} points in {BIG_MINUTES} minutes",
+                            f"The Sensex is at {new.close:,.0f}. It may carry on or turn back: this does not say which."))
+    return out
+
+
 def market_type(candles: list[Candle], day: date) -> str:
     """A key of MARKETS, read from the last half hour of 1-minute candles."""
     today = [c for c in candles if c.at.date() == day]
@@ -381,7 +451,8 @@ def find_setups(candles: list[Candle], day: date) -> list[Setup]:
         return []
     levels = key_levels(candles[:-1], day)
     found: list[Setup | None] = [ema_setup(candles, 1), range_setup([c for c in candles if c.at.date() == day]),
-                                 burst_setup(candles), bounce_setup(candles, levels), failed_setup(candles, levels)]
+                                 burst_setup(candles), bounce_setup(candles, levels), failed_setup(candles, levels),
+                                 low_break_setup(candles, day)]
     five = resample(candles, 5)
     if five and five[-1].at + timedelta(minutes=4) == candles[-1].at:  # a 5-minute candle finished just now
         found.append(ema_setup(five, 5))
@@ -445,27 +516,33 @@ def net_result(buy: float, sell: float, qty: int, m: OptionCosts) -> float:
     return (sell - buy) * qty - charges(buy, sell, qty, m)
 
 
+def stop_now(entry: float, best: float, stop: float, trail: float) -> float:
+    """Where the stop stands, given the highest selling price since buying. It never moves down."""
+    return max(stop, best - trail) if trail and best - entry >= trail else stop
+
+
 def exit_now(bid: float, target: float, stop: float) -> tuple[float, str] | None:
-    """(price, reason) if the trade is over at this selling price. A stop gets the worse real price, a target only its own."""
+    """(price, reason) if the trade is over at this selling price. A stop gets the worse real price, a target only its own.
+    A target of 0 means there is none."""
     if bid <= stop:
         return bid, "stop"
-    if bid >= target:
+    if target and bid >= target:
         return target, "target"
     return None
 
 
-def paper_fill(called: float, ask: float, bid: float, lowest_bid: float, skip_above: float, target: float,
-               stop: float) -> float | None:
-    """The paper buying price one minute after the alert, or None to skip. Built never to flatter the record:
+def paper_fill(called: float, ask: float, lowest_bid: float, skip_above: float, stop: float) -> tuple[str, float, bool]:
+    """What a call became one minute later: (status, paper buying price, bought at once). Built never to flatter the record:
 
-    a stop touched within that minute counts as bought and lost, a price that ran away is skipped, and a price that fell
-    is not used, because someone who acted at once paid the called price.
+    a stop touched within that minute counts as bought at once and lost, and a price that fell is not used, because someone who
+    acted at once paid the called price. If the price ran away it "moved fast": it is followed as if bought at once, but scored
+    apart, because most people would not have been quick enough.
     """
     if lowest_bid <= stop:
-        return called
-    if ask > skip_above or bid >= target:
-        return None
-    return max(ask, called)
+        return "bought", called, True
+    if ask > skip_above:
+        return "fast", called, True
+    return "bought", max(ask, called), False
 
 
 def break_even_rate(win: float, loss: float) -> float | None:

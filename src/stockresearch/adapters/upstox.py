@@ -112,6 +112,15 @@ class UpstoxData:
             raise SourceUnavailable(f"Upstox sent no Sensex options for {expiry}")
         return rows
 
+    def option_minutes(self, expiry: date, low: float, high: float) -> list[dict[str, Any]]:
+        out = []
+        for x in self.chain(expiry):
+            if low <= x.strike <= high:
+                key = x.symbol.replace("|", "%7C")
+                rows = self._get(f"/v3/historical-candle/intraday/{key}/minutes/1")["candles"]
+                out.append({"symbol": x.symbol, "side": x.side, "strike": x.strike, "minutes": sorted(rows)})
+        return out
+
     # ------------------------------------------------------------ contract list (public file, no token)
 
     def _contract_list(self) -> pd.DataFrame:

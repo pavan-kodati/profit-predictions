@@ -65,11 +65,11 @@ class Settings(BaseSettings):
     groww_totp_secret: SecretStr = SecretStr("")  # or key + authenticator secret: logs in by itself
     options_budget: float = Field(30000.0, gt=0)  # pretend money per call
     options_max_lots: int = Field(7, ge=1)
-    options_target_points: float = Field(10.0, gt=0)
-    options_stop_points: float = Field(10.0, gt=0)
-    options_trades_per_strategy: int = Field(10, ge=1)  # paper trades a day for each of the five strategies
-    options_max_calls: int = Field(15, ge=1)  # alerts a day sent to the phone; there is no minimum
-    options_day_loss_limit: float = Field(3000.0, gt=0)  # no more alerts after they lose this much in a day
+    options_main_lots: int = Field(2, ge=1)  # MAIN calls start smaller, because their stop is wider
+    options_trades_per_strategy: int = Field(10, ge=1)  # practice trades a day for each strategy
+    options_practice_messages: bool = True  # tell the phone about every practice trade too, not only MAIN calls
+    options_max_calls: int = Field(15, ge=1)  # MAIN alerts a day sent to the phone; there is no minimum
+    options_day_loss_limit: float = Field(3000.0, gt=0)  # no more MAIN alerts after they lose this much in a day
     options_ai_model: str = "gemini-3.8-flash,gemini-3.5-flash-lite"  # second opinion, asked in this order; empty = GEMINI_MODEL
     demo: bool = False  # shows a "sample data" banner on every page
 

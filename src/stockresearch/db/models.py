@@ -488,12 +488,12 @@ class OptionCall(Base):
     marks: Mapped[list[Any]] = mapped_column(JSON)  # the candle time each sentence refers to
     note: Mapped[str] = mapped_column(Text, default="")
     market: Mapped[str] = mapped_column(String(8))  # kind of market when called, a key of MARKETS
-    alerted: Mapped[bool] = mapped_column(Boolean)  # sent to the phone, or only traded on paper in the background
+    alerted: Mapped[bool] = mapped_column(Boolean)  # sent as a real alert (since opt-3: MAIN), or only practice
     ai_agrees: Mapped[bool | None] = mapped_column(Boolean)  # empty = no opinion in time
     ai_market: Mapped[str | None] = mapped_column(String(8))
     ai_reason: Mapped[str] = mapped_column(Text, default="")
     ai_model: Mapped[str | None] = mapped_column(String(64))
-    status: Mapped[str] = mapped_column(String(8))  # called | bought | skipped
+    status: Mapped[str] = mapped_column(String(8))  # called | bought | fast (ran away, scored apart) | skipped
     entry_price: Mapped[float | None] = mapped_column(Float)
     entry_at: Mapped[datetime | None] = mapped_column(DateTime)
     results: Mapped[list[OptionResult]] = relationship(order_by="OptionResult.id", lazy="selectin")
@@ -513,10 +513,13 @@ class OptionResult(Base):
     plan: Mapped[str] = mapped_column(String(24))
     is_main: Mapped[bool] = mapped_column(Boolean)
     target: Mapped[float] = mapped_column(Float)
-    stop: Mapped[float] = mapped_column(Float)
+    stop: Mapped[float] = mapped_column(Float)  # where it starts; with `trail` it moves up as `best` rises
+    trail: Mapped[float | None] = mapped_column(Float)  # points below the highest price, or empty for a stop that never moves
+    best: Mapped[float | None] = mapped_column(Float)  # highest selling price since buying
     exit_price: Mapped[float | None] = mapped_column(Float)
     exit_at: Mapped[datetime | None] = mapped_column(DateTime)
-    reason: Mapped[str | None] = mapped_column(String(8))  # target | stop | time | lost (prices missed, not scored)
+    # target | stop | trail (the raised stop) | time | lost (prices missed, not scored)
+    reason: Mapped[str | None] = mapped_column(String(8))
     net: Mapped[float | None] = mapped_column(Float)  # rupees after charges
 
 

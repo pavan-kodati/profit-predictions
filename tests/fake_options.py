@@ -53,8 +53,17 @@ class FakeOptions:
     def quotes(self, symbols: list[str]) -> dict[str, Quote]:
         return {x: self.quote(x) for x in symbols}
 
+    def option_minutes(self, expiry: date, low: float, high: float) -> list[dict]:
+        return [{"symbol": "S78000CE", "side": "CALL", "strike": 78000, "minutes": [["t", 1, 2, 1, 2, 0, 0]]}]
+
     def lot_size(self, symbol: str) -> int:
         return self.lot
+
+
+def full_day_history(level: float = BASE) -> list[Candle]:
+    """All of yesterday, quiet, never below `level` - 10."""
+    start = datetime.combine(DAY - timedelta(days=1), datetime.min.time()).replace(hour=9, minute=15)
+    return [Candle(start + timedelta(minutes=i), level, level + 10, level - 10, level + (4 if i % 2 else -4)) for i in range(375)]
 
 
 def flat_history(level: float = BASE) -> list[Candle]:

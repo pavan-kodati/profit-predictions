@@ -154,6 +154,9 @@ class GrowwData:
             raise SourceUnavailable(f"Groww sent no Sensex options for {expiry}")
         return rows
 
+    def option_minutes(self, expiry: date, low: float, high: float) -> list[dict[str, Any]]:
+        raise SourceUnavailable("saving option prices is only built for Upstox")
+
     # ------------------------------------------------------------ contract list (public file, no key)
 
     def _contract_list(self) -> pd.DataFrame:

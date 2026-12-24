@@ -9,7 +9,6 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from stockresearch.config import Settings
 from stockresearch.db import models as m
 from stockresearch.domain import options as rules
 from stockresearch.domain.options import Candle
@@ -17,7 +16,8 @@ from stockresearch.services.options_watch import main_result, title
 
 BEFORE, AFTER = 20, 5  # candles shown before the call and after it ended
 QUIET = timedelta(minutes=2)
-OUTCOME = {"target": "Target hit", "stop": "Stop hit", "time": "Closed at end of day", "lost": "Not scored"}
+OUTCOME = {"target": "Target hit", "stop": "Stop hit", "trail": "Moving stop hit",
+           "time": "Closed at end of day", "lost": "Not scored"}
 
 
 @dataclass
@@ -25,10 +25,17 @@ class CallView:
     call: m.OptionCall
     title: str
     main: m.OptionResult
-    state: str  # waiting | open | skipped | win | loss | lost
+    state: str  # waiting | open | skipped | fast | win | loss | lost
     label: str
     strategy: str
     now_price: float | None = None
+
+    @property
+    def stop(self) -> float:
+        """Where the stop stands now (or stood at the end)."""
+        paid = self.call.entry_price or self.call.price
+        best = self.main.best if self.main.best is not None else paid
+        return rules.stop_now(paid, best, self.main.stop, self.main.trail or 0.0)
 
     @property
     def minutes(self) -> int | None:
@@ -62,7 +69,7 @@ class StrategyNow:
     key: str
     name: str
     hint: str
-    suits: bool
+    is_main: bool  # passed the five-year test; the rest are practice
     made: int
     score: Score
     open: CallView | None
@@ -78,7 +85,8 @@ class Today:
     calls: list[CallView] = field(default_factory=list)  # newest first
     chosen: CallView | None = None
     score: Score = field(default_factory=Score)  # every paper trade
-    alerts: Score = field(default_factory=Score)  # only those sent to the phone
+    alerts: Score = field(default_factory=Score)  # only MAIN alerts
+    fast: Score = field(default_factory=Score)  # moved fast: what buying at once would have made, not in `score`
     alerts_sent: int = 0
     market: str = ""
     strategies: list[StrategyNow] = field(default_factory=list)
@@ -104,7 +112,8 @@ class StrategyRow:
 class Progress:
     days: list[date]  # newest first
     total: Score
-    alerts: Score
+    main: Score  # the tested strategy only
+    fast: Score
     strategies: list[StrategyRow]  # best first
     markets: list[tuple[str, str]]  # key, words
     ai: list[tuple[str, Score]]
@@ -123,6 +132,8 @@ def view(call: m.OptionCall) -> CallView:
         state, label = "open", "Open now"
     elif main.net is None:
         state, label = "lost", OUTCOME["lost"]
+    elif call.status == "fast":
+        state, label = "fast", f"Moved fast. {OUTCOME[main.reason]}"
     else:
         state, label = ("win" if main.net > 0 else "loss"), OUTCOME[main.reason]
     return CallView(call, title(call), main, state, label, rules.STRATEGIES.get(call.strategy, call.strategy))
@@ -139,23 +150,23 @@ def today(s: Session, now: datetime, day: date | None = None, call_id: int | Non
     t.calls = [view(c) for c in s.scalars(select(m.OptionCall).where(m.OptionCall.day == shown)
                                           .order_by(m.OptionCall.called_at.desc()))]
     for v in t.calls:
-        if v.main.net is not None:
+        if v.main.net is not None and v.call.status == "fast":
+            t.fast.add(v.main.net)
+        elif v.main.net is not None:
             t.score.add(v.main.net)
             if v.call.alerted:
                 t.alerts.add(v.main.net)
     t.alerts_sent = sum(1 for v in t.calls if v.call.alerted)
     market = watch.market if watch else "early"
     t.market = rules.MARKETS.get(market, "") if live and watch and watch.state == "watching" else ""
-    past_opening = bool(watch and watch.last_seen.time() >= rules.RANGE_LAST)
     for key, name in rules.STRATEGIES.items():
-        fits = bool(t.market) and rules.suits(key, market) and not (key == "orb" and past_opening)
         own, got = [v for v in t.calls if v.call.strategy == key], Score()
         for v in own:
-            if v.main.net is not None:
+            if v.main.net is not None and v.call.status == "bought":
                 got.add(v.main.net)
         still_open = next((v for v in own if v.state in ("waiting", "open")), None)
-        made = sum(1 for v in own if v.call.status != "skipped")
-        t.strategies.append(StrategyNow(key, name, rules.STRATEGY_HINT[key], fits, made, got, still_open))
+        made = sum(1 for v in own if v.call.status not in ("skipped", "fast"))
+        t.strategies.append(StrategyNow(key, name, rules.STRATEGY_HINT[key], key in rules.MAIN, made, got, still_open))
     t.chosen = next((v for v in t.calls if v.call.id == call_id), None) or next(
         (v for v in t.calls if v.call.alerted), t.calls[0] if t.calls else None)
     if t.chosen:
@@ -224,29 +235,35 @@ def _option_chart(v: CallView, ticks: list[m.OptionTick]) -> str:
         points.append([f"{end:%H:%M:%S}", v.main.exit_price])
     if len(points) < 2:
         return ""
-    return json.dumps({"points": points, "lines": [["Target", v.main.target], ["Buy", v.call.entry_price or v.call.price],
-                                                   ["Stop", v.main.stop]]})
+    return json.dumps({"points": points, "lines": [*([["Target", v.main.target]] if v.main.target else []),
+                                                   ["Buy", v.call.entry_price or v.call.price], ["Stop", v.stop]]})
 
 
-def progress(s: Session, cfg: Settings, days: int = 30) -> Progress:
+def progress(s: Session, days: int = 30) -> Progress:
     wanted = list(s.scalars(select(m.WatchDay.day).order_by(m.WatchDay.day.desc()).limit(days)))
     rows = {k: StrategyRow(n, rules.STRATEGY_HINT[k], Score(), {d: Score() for d in wanted}, {x: Score() for x in rules.MARKETS})
             for k, n in rules.STRATEGIES.items()}
-    plans = rules.exit_plans(cfg.options_target_points, cfg.options_stop_points)
+    plans = rules.exit_plans("")  # practice trades only: MAIN has another size and another exit
     by_plan: dict[str, list[float]] = {p.name: [] for p in plans}
     ai = {k: Score() for k in ("AI agreed", "AI disagreed", "No answer in time")}
-    total, alerts, models = Score(), Score(), set[str]()
+    total, main, fast, models = Score(), Score(), Score(), set[str]()
     if wanted:
-        for call in s.scalars(select(m.OptionCall).where(m.OptionCall.day >= wanted[-1], m.OptionCall.status == "bought")):
+        for call in s.scalars(select(m.OptionCall).where(m.OptionCall.day >= wanted[-1],
+                                                         m.OptionCall.status.in_(("bought", "fast")))):
+            if call.status == "fast":
+                if (n := main_result(call).net) is not None:
+                    fast.add(n)
+                continue
+            same_rules = call.rules_version == rules.RULES_VERSION and call.strategy not in rules.MAIN
             for r in call.results:
-                if r.net is not None and r.plan in by_plan:
+                if r.net is not None and r.plan in by_plan and same_rules:
                     by_plan[r.plan].append(r.net)
             net, row = main_result(call).net, rows.get(call.strategy)
             if net is None or row is None:
                 continue
             total.add(net)
-            if call.alerted:
-                alerts.add(net)
+            if call.strategy in rules.MAIN:
+                main.add(net)
             row.score.add(net)
             row.by_day.setdefault(call.day, Score()).add(net)
             row.by_market.setdefault(call.market, Score()).add(net)
@@ -266,7 +283,7 @@ def progress(s: Session, cfg: Settings, days: int = 30) -> Progress:
         return rate * 10 if rate is not None else None
 
     markets = [(k, w) for k, w in rules.MARKETS.items() if k != "early" or any(x.by_market[k].calls for x in rows.values())]
-    return Progress(wanted, total, alerts, sorted(rows.values(), key=lambda x: -x.score.net),
+    return Progress(wanted, total, main, fast, sorted(rows.values(), key=lambda x: -x.score.net),
                     markets, list(ai.items()), sorted(models),
                     [(p.name, i == 0, scored(by_plan[p.name]), needed(by_plan[p.name])) for i, p in enumerate(plans)],
                     _race(rows, wanted) if total.calls else "")
