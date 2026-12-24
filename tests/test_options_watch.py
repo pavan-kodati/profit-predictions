@@ -130,7 +130,7 @@ def test_a_fast_winner_is_scored_apart(container: Container, phone: Phone) -> No
     call = calls(container)[0]
     r = main_result(call)
     assert call.status == "fast" and call.entry_price == call.price and r.reason == "trail" and r.net and r.net > 0
-    assert any(x[0].startswith("PRACTICE ⚡ moved fast") and "Buying now costs" in x[1] for x in phone.sent)
+    assert any(x[0].startswith("PRACTICE ⚡ moved fast") and "Too late to buy" in x[1] for x in phone.sent)
     with session_scope(container.sessions) as s:
         t, p = options_report.today(s, at(9, 43)), options_report.progress(s)
         assert t.fast.calls == p.fast.calls >= 1 and call.id not in [v.call.id for v in t.calls if v.state in ("win", "loss")]
@@ -188,6 +188,7 @@ def test_break_of_yesterdays_low_is_the_main_call_once_a_day(container: Containe
     assert [(x.strategy, x.side, x.lots) for x in main] == [("lowbreak", "PUT", 2)]
     assert main_result(main[0]).trail == 30 and all(not x.alerted for x in calls(container) if x.strategy != "lowbreak")
     sent = [x for x in phone.sent if x[0].startswith("🟢 MAIN: buy")]
+    assert f"Too late above {main[0].price + 30:.2f}" in sent[0][1]
     assert len(sent) == 1 and "Yesterday the Sensex never went below 77,990" in sent[0][1]
     assert sum("broke yesterday's low" in x[0] for x in phone.sent) == 1
 
@@ -200,6 +201,16 @@ def test_loss_limit_ends_main_alerts_and_is_said_once(container: Container, phon
     over = [x for x in phone.sent if x[0].startswith("🔕 No more MAIN alerts")]
     assert len(over) == 1 and "loss limit" in over[0][1]
     assert any(x[0].startswith("MAIN ❌ Stop hit") for x in phone.sent)
+
+
+def test_messages_say_when_it_is_too_late_and_the_log_says_how_long_they_took(
+        container: Container, phone: Phone, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="stockresearch.services.options_watch")
+    drive(container, FakeOptions(breakout(1, 4), flat_history()), at(9, 14), at(9, 36))
+    call = calls(container)[0]
+    first = phone.sent[0][1].splitlines()[0]
+    assert first == f"Called at {call.called_at:%I:%M:%S %p}. Too late above {call.price + 5:.2f}."
+    assert "telegram accepted it after" in caplog.text
 
 
 def test_practice_messages_can_be_switched_off(container: Container, phone: Phone) -> None:

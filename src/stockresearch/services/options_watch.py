@@ -294,11 +294,13 @@ class Watcher:
             call_id, main = call.id, main_result(call)
             trail = f"{plans[0].trail:g}"
             stop = f"Stop at {main.stop:.2f}. Once the price is {trail} up, the stop follows {trail} below the highest price."
-            lines = [f"Buy near {q.ask:.2f}", stop,
+            late = f"Called at {now:%I:%M:%S %p}. Too late above {call.skip_above:.2f}."
+            lines = [f"Buy near {q.ask:.2f}. {late}", stop,
                      f"Strategy: {rules.STRATEGIES[setup.strategy]}. {setup.why[0]} {setup.why[1]}", *([note] if note else []),
-                     f"{now:%I:%M %p}, {expiry:%d %b} expiry. Paper: {lots} lots ({call.qty} units).",
+                     f"{expiry:%d %b} expiry. Paper: {lots} lots ({call.qty} units).",
                      "Paper trade, not advice."]
-            short = f"{rules.STRATEGIES[setup.strategy]}. {stop}\nNot proven, paper only: do not follow it with real money."
+            short = (f"{late}\n{rules.STRATEGIES[setup.strategy]}. {stop}\n"
+                     "Not proven, paper only: do not follow it with real money.")
         facts = self._facts(now, setup, market, spot)
         if practice:
             self._send(cfg.options_practice_messages, f"📝 PRACTICE: buy {title(call)} at {q.ask:.2f}", short)
@@ -432,8 +434,9 @@ class Watcher:
 
     def _tell_fast(self, call: m.OptionCall, ask: float) -> None:
         self._tell(call, f"⚡ moved fast: {title(call)}",
-                   f"It went from {call.price:.2f} to {ask:.2f} within a minute. Buying now costs {ask - call.price:.2f} more "
-                   "than the call. I follow it as if bought at once and score it apart from the rest.")
+                   f"It went from {call.price:.2f} to {ask:.2f} within a minute. "
+                   f"Too late to buy: it now costs {ask - call.price:.2f} more than the call. "
+                   "I follow it as if bought at once and score it apart from the rest.")
 
     def _end(self, s: Session, call: m.OptionCall, r: m.OptionResult, price: float, reason: str, now: datetime) -> None:
         assert call.entry_price is not None
@@ -479,10 +482,13 @@ class Watcher:
             self._submit(lambda: self._deliver(subject, body))
 
     def _deliver(self, subject: str, body: str) -> None:
+        """The log shows how long the messenger took to accept it. A longer wait than that happened on the phone's side."""
         log.info("message: %s", subject)
         for n in phone(self.c):
+            began = clock.monotonic()
             try:
                 n.send(subject, f"<p>{escape(body)}</p>", body)
+                log.info("%s accepted it after %.1f s", n.name, clock.monotonic() - began)
             except Exception as e:
                 log.error("%s message failed: %s", n.name, e)
 

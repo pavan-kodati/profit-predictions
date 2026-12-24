@@ -57,7 +57,8 @@ installed on the server on 22 Dec 2026, and the watcher runs there on weekdays.
 6. **Every trade is sent to Telegram with a label**, when it opens and when it closes. **MAIN** is the one strategy that made money in the
    five-year test (break of yesterday's low; the list is `MAIN` in `domain/options.py`). **PRACTICE** is everything else: those five did no
    better than random entries. `OPTIONS_PRACTICE_MESSAGES=false` silences practice messages. MAIN alerts stop for the day after 15 of
-   them or a Rs 3,000 loss, and one message says so. In the database `alerted` means MAIN since `opt-3`.
+   them or a Rs 3,000 loss, and one message says so. Each buy message gives the exact time of the call and a "too late above" price (5
+   points over the call for practice, 30 for MAIN). The watcher's log shows how long Telegram took to accept each message. In the database `alerted` means MAIN since `opt-3`.
 7. **Heads-ups** (`heads_up`): the Sensex comes near or breaks yesterday's high or low (each once a day), or moves 0.25% within 10
    minutes (at most every 15 minutes). They are news, not trades.
 8. **Exits.** The stop starts 30 points below the paid price for MAIN and 20 for practice. Once the price is that far up, the stop follows
